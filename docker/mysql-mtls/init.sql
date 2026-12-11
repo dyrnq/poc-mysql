@@ -11,9 +11,11 @@
 --             manual is explicit that "the exact certificate, issuer, and subject are not
 --             significant", so any certificate that CA signed can authenticate as this account.
 --
--- REQUIRE takes a single TLS option in MySQL 8.0: "REQUIRE X509 AND SUBJECT '/CN=pocmtls'" is
--- a syntax error. REQUIRE SUBJECT asks for a valid client certificate anyway - it is what the
--- subject is compared against - so it alone is enough to bind the identity.
+-- REQUIRE takes a list, but only of the options that carry a string: SUBJECT, ISSUER and CIPHER
+-- can be combined with an optional AND. SSL, X509 and NONE are separate productions that cannot
+-- be combined with anything, so "REQUIRE X509 AND SUBJECT '/CN=pocmtls'" is a syntax error.
+-- REQUIRE SUBJECT asks for a valid client certificate anyway - it is what the subject is
+-- compared against - so it alone is enough to bind the identity.
 --
 -- The accounts are dropped and created again on every start, because CREATE USER IF NOT EXISTS
 -- leaves an existing account exactly as it is: a definition that changed in this file would

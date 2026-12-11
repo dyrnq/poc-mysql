@@ -138,11 +138,13 @@ Four findings are worth spelling out:
   it authenticates a client as *somebody*, not as *this user*. `REQUIRE SUBJECT` is what binds
   the identity, and only the account that uses it refuses the impostor.
   ([MySQL manual](https://dev.mysql.com/doc/refman/8.4/en/create-user.html))
-- **`REQUIRE` takes one TLS option, not a list.** The obvious way to write the strict account -
-  `REQUIRE X509 AND SUBJECT '/CN=pocmtls'` - is a syntax error in MySQL 8.0 (error 1064, near
-  `AND`), and so is `REQUIRE SSL AND X509`. `REQUIRE SUBJECT` asks for a valid client
-  certificate anyway, since that is what the subject is compared against, so it alone does the
-  job.
+- **`REQUIRE` takes a list, but only of the three options that carry a string.** `SUBJECT`,
+  `ISSUER` and `CIPHER` can be combined with an optional `AND`, which is what the manual shows:
+  `REQUIRE SUBJECT '...' AND ISSUER '...'`. `SSL`, `X509` and `NONE` are separate productions
+  that cannot be combined with anything, so the obvious way to write the strict account -
+  `REQUIRE X509 AND SUBJECT '/CN=pocmtls'` - is a syntax error (1064, near `AND`), and so is
+  `REQUIRE SSL AND X509`. `REQUIRE SUBJECT` asks for a valid client certificate anyway, since
+  that is what the subject is compared against, so it alone does the job.
 
   The same trap sits in the fixture itself: `CREATE USER IF NOT EXISTS` leaves an existing
   account exactly as it is, so an account whose definition changed in the init file keeps the
