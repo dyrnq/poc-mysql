@@ -1,0 +1,105 @@
+# Fixtures for the sslMode PoC.
+#
+# Four servers, each differing in exactly one security relevant property, so that every row of
+# the matrix isolates one rule of the sslMode documentation:
+#
+#   tls-ca        TLS on, certificate signed by the test CA
+#   selfsigned    TLS on, certificate nobody vouches for
+#   notls         TLS off entirely
+#   require-tls   TLS on and mandatory, the server refuses unencrypted connections
+#
+# Ports are fixed so that poc.properties can point at them unchanged.
+
+name: poc-mysql
+
+x-mysql-environment: &mysql-environment
+  MYSQL_ROOT_PASSWORD: rootpass
+  MYSQL_DATABASE: pocdb
+  MYSQL_USER: poc
+  MYSQL_PASSWORD: pocpass
+
+x-mysql-healthcheck: &mysql-healthcheck
+  interval: 3s
+  timeout: 5s
+  retries: 40
+  start_period: 30s
+
+services:
+  tls-ca:
+    image: poc-mysql/mysql-tls:local
+    build:
+      context: .
+      dockerfile: docker/mysql-tls/Dockerfile
+    container_name: poc-mysql-tls-ca
+    ports:
+      - "13307:3306"
+    environment: *mysql-environment
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --ssl-ca=/certs/ca.pem
+      - --ssl-cert=/certs/server-cert.pem
+      - --ssl-key=/certs/server-key.pem
+      - --tls-version=TLSv1.2,TLSv1.3
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-prootpass", "--silent"]
+      <<: *mysql-healthcheck
+
+  selfsigned:
+    image: poc-mysql/mysql-selfsigned:local
+    build:
+      context: .
+      dockerfile: docker/mysql-selfsigned/Dockerfile
+    container_name: poc-mysql-selfsigned
+    ports:
+      - "13308:3306"
+    environment: *mysql-environment
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --ssl-cert=/certs/selfsigned-cert.pem
+      - --ssl-key=/certs/selfsigned-key.pem
+      - --tls-version=TLSv1.2,TLSv1.3
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-prootpass", "--silent"]
+      <<: *mysql-healthcheck
+
+  notls:
+    image: poc-mysql/mysql-notls:local
+    build:
+      context: .
+      dockerfile: docker/mysql-notls/Dockerfile
+    container_name: poc-mysql-notls
+    ports:
+      - "13309:3306"
+    environment: *mysql-environment
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --skip-ssl
+    healthcheck:
+      # The server has no TLS, so the client has to fetch the server's RSA public key to
+      # complete caching_sha2_password authentication over a plaintext channel.
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-prootpass", "--get-server-public-key", "--silent"]
+      <<: *mysql-healthcheck
+
+  require-tls:
+    image: poc-mysql/mysql-tls:local
+    build:
+      context: .
+      dockerfile: docker/mysql-tls/Dockerfile
+    container_name: poc-mysql-require-tls
+    ports:
+      - "13310:3306"
+    environment: *mysql-environment
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --ssl-ca=/certs/ca.pem
+      - --ssl-cert=/certs/server-cert.pem
+      - --ssl-key=/certs/server-key.pem
+      - --tls-version=TLSv1.2,TLSv1.3
+      - --require_secure_transport=ON
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-prootpass", "--ssl-mode=REQUIRED", "--silent"]
+      <<: *mysql-healthcheck

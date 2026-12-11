@@ -1,0 +1,125 @@
+name: mysql-sslmode
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Keep in sync with the FROM line in docker/mysql-*/Dockerfile. The cache key changes with it.
+  MYSQL_IMAGE: mysql:8.0.46
+
+jobs:
+  unit:
+    name: unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Run the unit tests
+        run: mvn -B verify
+
+  fixtures:
+    name: prepare the MySQL base image
+    needs: unit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore the cached MySQL image
+        uses: actions/cache@v4
+        with:
+          path: /tmp/mysql-base.tar
+          key: mysql-base-${{ env.MYSQL_IMAGE }}
+
+      - name: Fetch the MySQL base image
+        run: |
+          if [ -f /tmp/mysql-base.tar ]; then
+            docker load -i /tmp/mysql-base.tar
+          else
+            docker pull "$MYSQL_IMAGE"
+            docker save "$MYSQL_IMAGE" -o /tmp/mysql-base.tar
+          fi
+
+  verify:
+    name: ${{ matrix.name }}
+    needs: fixtures
+    runs-on: ubuntu-latest
+    strategy:
+      # Every case is reported, so one broken expectation must not hide the others.
+      fail-fast: false
+      matrix:
+        include:
+          - name: sslMode DISABLED
+            args: --mode=DISABLED --no-legacy
+          - name: sslMode PREFERRED
+            args: --mode=PREFERRED --no-legacy
+          - name: sslMode REQUIRED
+            args: --mode=REQUIRED --no-legacy
+          - name: sslMode VERIFY_CA
+            args: --mode=VERIFY_CA --no-legacy
+          - name: sslMode VERIFY_IDENTITY
+            args: --mode=VERIFY_IDENTITY --no-legacy
+          - name: deprecated properties
+            args: --legacy-only
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Restore the cached MySQL image
+        uses: actions/cache@v4
+        with:
+          path: /tmp/mysql-base.tar
+          key: mysql-base-${{ env.MYSQL_IMAGE }}
+
+      - name: Load the MySQL base image
+        run: |
+          if [ -f /tmp/mysql-base.tar ]; then
+            docker load -i /tmp/mysql-base.tar
+          else
+            docker pull "$MYSQL_IMAGE"
+          fi
+
+      - name: Build the project
+        run: mvn -B -DskipTests package
+
+      - name: Build the fixture images
+        run: docker compose build
+
+      - name: Start the fixture servers
+        run: docker compose up -d --wait
+
+      - name: Build the client truststore
+        run: ./scripts/prepare-truststore.sh
+
+      - name: Verify ${{ matrix.name }}
+        run: |
+          java -jar target/poc-mysql.jar \
+            ${{ matrix.args }} \
+            --truststore=truststore.p12 \
+            --markdown=report.md
+
+      - name: Publish the report
+        if: always()
+        run: cat report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Show the server logs
+        if: failure()
+        run: docker compose logs --no-color
