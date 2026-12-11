@@ -2,13 +2,9 @@ name: mysql-sslmode
 
 on:
   push:
-    branches: [main, master]
+    branches: [main]
   pull_request:
   workflow_dispatch:
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 env:
   # Keep in sync with the FROM line in docker/mysql-*/Dockerfile. The cache key changes with it.
