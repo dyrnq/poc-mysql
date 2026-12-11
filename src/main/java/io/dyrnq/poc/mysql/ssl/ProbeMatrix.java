@@ -21,6 +21,11 @@ public final class ProbeMatrix {
     public static List<ProbeExpectation> forMode(ProbeConfig config, SslMode mode) {
         List<ProbeExpectation> expectations = new ArrayList<>();
         for (ServerProfile profile : config.servers()) {
+            if (profile.requiresClientCertificate()) {
+                // What decides the outcome against this server is the client certificate, not the
+                // mode, so it belongs to the mutual TLS matrix rather than to this one.
+                continue;
+            }
             ProbeCase testCase = ProbeCase.ofSslMode(profile.endpoint(), mode);
             expectations.add(expectationFor(profile, mode, testCase));
         }
@@ -38,6 +43,9 @@ public final class ProbeMatrix {
         for (LegacySslProperties legacy : LegacySslProperties.DOCUMENTED_COMBINATIONS) {
             SslMode equivalent = legacy.toSslMode();
             for (ServerProfile profile : config.servers()) {
+                if (profile.requiresClientCertificate()) {
+                    continue;
+                }
                 ProbeCase testCase = ProbeCase.ofLegacy(profile.endpoint(), legacy);
                 expectations.add(expectationFor(profile, equivalent, testCase));
             }
@@ -52,7 +60,7 @@ public final class ProbeMatrix {
     public static List<ProbeExpectation> withoutTruststore(ProbeConfig config) {
         List<ProbeExpectation> expectations = new ArrayList<>();
         for (ServerProfile profile : config.servers()) {
-            if (!profile.tlsSupported() || !profile.certTrusted()) {
+            if (!profile.tlsSupported() || !profile.certTrusted() || profile.requiresClientCertificate()) {
                 continue;
             }
             for (SslMode mode : new SslMode[]{SslMode.VERIFY_CA, SslMode.VERIFY_IDENTITY}) {
@@ -61,6 +69,68 @@ public final class ProbeMatrix {
             }
         }
         return expectations;
+    }
+
+    /**
+     * The expectations for the servers whose account demands a client certificate.
+     *
+     * <p>This is the half of TLS that {@code sslMode} does not describe. The mode still decides
+     * whether the client validates the server, but the server now also decides whether it accepts
+     * the client, and that is what these cases vary.
+     */
+    public static List<ProbeExpectation> forClientCertificates(ProbeConfig config) {
+        List<ProbeExpectation> expectations = new ArrayList<>();
+        for (ServerProfile profile : config.servers()) {
+            if (!profile.requiresClientCertificate()) {
+                continue;
+            }
+            for (SslMode mode : SslMode.values()) {
+                for (ClientCertificate clientCertificate : ClientCertificate.values()) {
+                    ProbeCase testCase = ProbeCase.withClientCertificate(
+                            profile.endpoint(), mode, clientCertificate);
+                    expectations.add(clientCertificateExpectation(
+                            profile, mode, clientCertificate, testCase));
+                }
+            }
+        }
+        return expectations;
+    }
+
+    /**
+     * The rules for a server that demands a client certificate.
+     *
+     * <p>The two sides are checked in the order they happen. The client first decides whether it
+     * is willing to proceed at all, which is what the mode describes; only if it is does the
+     * server get a say about the certificate.
+     */
+    private static ProbeExpectation clientCertificateExpectation(ServerProfile profile,
+                                                                 SslMode mode,
+                                                                 ClientCertificate clientCertificate,
+                                                                 ProbeCase testCase) {
+        // A client certificate only travels over TLS, so a mode that does not use TLS cannot
+        // satisfy an account that demands one.
+        boolean tlsWillBeUsed = mode != SslMode.DISABLED && profile.tlsSupported();
+        if (!tlsWillBeUsed) {
+            return ProbeExpectation.reject(testCase, ProbeOutcome.FAILED_CLIENT_CERTIFICATE);
+        }
+
+        ProbeExpectation clientSide = expectationFor(profile, mode, testCase);
+        if (!Boolean.TRUE.equals(clientSide.expectConnected())) {
+            return clientSide;
+        }
+
+        return switch (clientCertificate) {
+            // The certificate is the one the account calls for, so the server lets the client in.
+            case TRUSTED -> clientSide;
+            // Nothing was offered, so the account that demands a certificate turns the client away.
+            case NONE -> ProbeExpectation.reject(testCase, ProbeOutcome.FAILED_CLIENT_CERTIFICATE);
+            // The certificate belongs to somebody else. Whether that matters depends on the
+            // account: REQUIRE X509 only checks that the certificate was signed by the CA, so
+            // unless the account also binds the subject, this certificate is good enough.
+            case IMPOSTOR -> profile.requiresClientCertificateSubject()
+                    ? ProbeExpectation.reject(testCase, ProbeOutcome.FAILED_CLIENT_CERTIFICATE)
+                    : clientSide;
+        };
     }
 
     /**

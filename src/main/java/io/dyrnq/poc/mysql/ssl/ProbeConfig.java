@@ -3,6 +3,7 @@ package io.dyrnq.poc.mysql.ssl;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,6 +20,10 @@ public final class ProbeConfig {
 
     private static final String DEFAULT_RESOURCE = "poc.properties";
 
+    /** The servers the probe knows about, in the order they should be probed. */
+    private static final List<String> SERVER_NAMES = List.of(
+            "tls-ca", "tls-ca-alias", "selfsigned", "notls", "require-tls", "mtls", "mtls-any");
+
     /**
      * Environment variable overrides. The mapping is explicit because property names contain both
      * dots and hyphens, so no mechanical conversion can recover them.
@@ -29,6 +34,10 @@ public final class ProbeConfig {
             Map.entry("POC_DB_DATABASE", "db.database"),
             Map.entry("POC_TRUSTSTORE_PATH", "truststore.path"),
             Map.entry("POC_TRUSTSTORE_PASSWORD", "truststore.password"),
+            Map.entry("POC_CLIENT_KEYSTORE_PATH", "client.keystore.path"),
+            Map.entry("POC_CLIENT_KEYSTORE_PASSWORD", "client.keystore.password"),
+            Map.entry("POC_IMPOSTOR_KEYSTORE_PATH", "impostor.keystore.path"),
+            Map.entry("POC_IMPOSTOR_KEYSTORE_PASSWORD", "impostor.keystore.password"),
             Map.entry("POC_TLS_CA_HOST", "server.tls-ca.host"),
             Map.entry("POC_TLS_CA_PORT", "server.tls-ca.port"),
             Map.entry("POC_TLS_CA_ALIAS_HOST", "server.tls-ca-alias.host"),
@@ -38,21 +47,20 @@ public final class ProbeConfig {
             Map.entry("POC_NOTLS_HOST", "server.notls.host"),
             Map.entry("POC_NOTLS_PORT", "server.notls.port"),
             Map.entry("POC_REQUIRE_TLS_HOST", "server.require-tls.host"),
-            Map.entry("POC_REQUIRE_TLS_PORT", "server.require-tls.port"));
+            Map.entry("POC_REQUIRE_TLS_PORT", "server.require-tls.port"),
+            Map.entry("POC_MTLS_HOST", "server.mtls.host"),
+            Map.entry("POC_MTLS_PORT", "server.mtls.port"));
 
     private final Map<String, ServerProfile> servers;
-    private final String truststorePath;
-    private final String truststorePassword;
-    private final String truststoreType;
+    private final KeyStoreSettings truststore;
+    private final Map<ClientCertificate, KeyStoreSettings> clientKeyStores;
 
     private ProbeConfig(Map<String, ServerProfile> servers,
-                        String truststorePath,
-                        String truststorePassword,
-                        String truststoreType) {
+                        KeyStoreSettings truststore,
+                        Map<ClientCertificate, KeyStoreSettings> clientKeyStores) {
         this.servers = servers;
-        this.truststorePath = truststorePath;
-        this.truststorePassword = truststorePassword;
-        this.truststoreType = truststoreType;
+        this.truststore = truststore;
+        this.clientKeyStores = clientKeyStores;
     }
 
     /** Loads the configuration from the classpath resource, system properties and environment. */
@@ -91,29 +99,55 @@ public final class ProbeConfig {
         String database = props.getProperty("db.database", "pocdb");
 
         Map<String, ServerProfile> servers = new LinkedHashMap<>();
-        for (String name : new String[]{"tls-ca", "tls-ca-alias", "selfsigned", "notls", "require-tls"}) {
+        for (String name : SERVER_NAMES) {
             String prefix = "server." + name + ".";
             String host = props.getProperty(prefix + "host", "127.0.0.1");
             int port = Integer.parseInt(props.getProperty(prefix + "port", "0"));
-            ServerEndpoint endpoint = new ServerEndpoint(name, host, port, user, password, database);
+            // A server may need an account of its own: the mutual TLS fixture authenticates as a
+            // different user, because that is the account that demands the client certificate.
+            ServerEndpoint endpoint = new ServerEndpoint(
+                    name,
+                    host,
+                    port,
+                    props.getProperty(prefix + "user", user),
+                    props.getProperty(prefix + "password", password),
+                    props.getProperty(prefix + "database", database));
             servers.put(name, new ServerProfile(
                     name,
                     endpoint,
                     Boolean.parseBoolean(props.getProperty(prefix + "tls", "true")),
                     Boolean.parseBoolean(props.getProperty(prefix + "trusted", "true")),
                     Boolean.parseBoolean(props.getProperty(prefix + "hostname", "true")),
-                    Boolean.parseBoolean(props.getProperty(prefix + "forcesTls", "false"))));
+                    Boolean.parseBoolean(props.getProperty(prefix + "forcesTls", "false")),
+                    Boolean.parseBoolean(props.getProperty(prefix + "requiresClientCertificate", "false")),
+                    Boolean.parseBoolean(props.getProperty(prefix + "requiresClientCertificateSubject", "false"))));
         }
 
-        String truststore = props.getProperty("truststore.path", "truststore.p12");
-        if (!truststore.isBlank() && !truststore.startsWith("file:") && !truststore.startsWith("/")) {
-            truststore = "file:" + truststore;
+        Map<ClientCertificate, KeyStoreSettings> clientKeyStores = new EnumMap<>(ClientCertificate.class);
+        clientKeyStores.put(ClientCertificate.TRUSTED, keyStore(props, "client.keystore."));
+        clientKeyStores.put(ClientCertificate.IMPOSTOR, keyStore(props, "impostor.keystore."));
+
+        return new ProbeConfig(servers, keyStore(props, "truststore."), clientKeyStores);
+    }
+
+    /** Reads a key store from a property prefix, for example {@code truststore.}. */
+    private static KeyStoreSettings keyStore(Properties props, String prefix) {
+        String path = props.getProperty(prefix + "path", "");
+        return new KeyStoreSettings(
+                asUrl(path),
+                props.getProperty(prefix + "password", "changeit"),
+                props.getProperty(prefix + "type", "PKCS12"));
+    }
+
+    /** Turns a file path into a URL that the driver understands. */
+    private static String asUrl(String path) {
+        if (path == null || path.isBlank()) {
+            return path;
         }
-        return new ProbeConfig(
-                servers,
-                truststore,
-                props.getProperty("truststore.password", "changeit"),
-                props.getProperty("truststore.type", "PKCS12"));
+        if (path.startsWith("file:") || path.startsWith("/")) {
+            return path;
+        }
+        return "file:" + path;
     }
 
     /** The configured servers, in the order they should be probed. */
@@ -126,17 +160,14 @@ public final class ProbeConfig {
         return servers.get(name);
     }
 
-    /** The truststore to hand to the driver, as a URL, or {@code null} when there is none. */
-    public String truststoreUrl() {
-        return truststorePath;
+    /** The truststore to hand to the driver. */
+    public KeyStoreSettings truststore() {
+        return truststore;
     }
 
-    public String truststorePassword() {
-        return truststorePassword;
-    }
-
-    public String truststoreType() {
-        return truststoreType;
+    /** The key store to hand to the driver for the given client certificate, or {@code null}. */
+    public KeyStoreSettings clientKeyStore(ClientCertificate clientCertificate) {
+        return clientKeyStores.get(clientCertificate);
     }
 
     /** Returns a copy with every server dialled at the given host and port. */
@@ -153,9 +184,10 @@ public final class ProbeConfig {
                     endpoint.database());
             overridden.put(profile.name(), new ServerProfile(profile.name(), moved,
                     profile.tlsSupported(), profile.certTrusted(), profile.hostnameMatches(),
-                    profile.serverForcesTls()));
+                    profile.serverForcesTls(), profile.requiresClientCertificate(),
+                    profile.requiresClientCertificateSubject()));
         }
-        return new ProbeConfig(overridden, truststorePath, truststorePassword, truststoreType);
+        return new ProbeConfig(overridden, truststore, clientKeyStores);
     }
 
     /** Returns a copy that authenticates with the given credentials. */
@@ -172,19 +204,31 @@ public final class ProbeConfig {
                     database != null ? database : endpoint.database());
             updated.put(profile.name(), new ServerProfile(profile.name(), withCredentials,
                     profile.tlsSupported(), profile.certTrusted(), profile.hostnameMatches(),
-                    profile.serverForcesTls()));
+                    profile.serverForcesTls(), profile.requiresClientCertificate(),
+                    profile.requiresClientCertificateSubject()));
         }
-        return new ProbeConfig(updated, truststorePath, truststorePassword, truststoreType);
+        return new ProbeConfig(updated, truststore, clientKeyStores);
     }
 
     /** Returns a copy that uses the given truststore. */
     public ProbeConfig withTruststore(String path, String password) {
-        String normalised = path;
-        if (normalised != null && !normalised.isBlank()
-                && !normalised.startsWith("file:") && !normalised.startsWith("/")) {
-            normalised = "file:" + normalised;
-        }
-        return new ProbeConfig(servers, normalised,
-                password != null ? password : truststorePassword, truststoreType);
+        return new ProbeConfig(servers,
+                new KeyStoreSettings(asUrl(path),
+                        password != null ? password : truststore.password(),
+                        truststore.type()),
+                clientKeyStores);
+    }
+
+    /** Returns a copy that uses the given key store for the given client certificate. */
+    public ProbeConfig withClientKeyStore(ClientCertificate clientCertificate,
+                                          String path,
+                                          String password) {
+        Map<ClientCertificate, KeyStoreSettings> updated = new EnumMap<>(clientKeyStores);
+        KeyStoreSettings existing = updated.get(clientCertificate);
+        updated.put(clientCertificate, new KeyStoreSettings(
+                asUrl(path),
+                password != null ? password : (existing == null ? "changeit" : existing.password()),
+                existing == null ? "PKCS12" : existing.type()));
+        return new ProbeConfig(servers, truststore, updated);
     }
 }

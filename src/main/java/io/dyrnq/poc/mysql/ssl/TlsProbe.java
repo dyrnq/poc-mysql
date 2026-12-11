@@ -21,19 +21,11 @@ import java.util.Properties;
  */
 public final class TlsProbe {
 
-    private final String truststoreUrl;
-    private final String truststorePassword;
-    private final String truststoreType;
+    private final ProbeConfig config;
 
-    /** Creates a probe that offers the given PKCS12 truststore to the driver. */
-    public TlsProbe(String truststoreUrl, String truststorePassword) {
-        this(truststoreUrl, truststorePassword, "PKCS12");
-    }
-
-    public TlsProbe(String truststoreUrl, String truststorePassword, String truststoreType) {
-        this.truststoreUrl = truststoreUrl;
-        this.truststorePassword = truststorePassword;
-        this.truststoreType = truststoreType;
+    /** Creates a probe that reads its key stores and server profiles from the configuration. */
+    public TlsProbe(ProbeConfig config) {
+        this.config = config;
     }
 
     /** Runs a {@link ProbeCase} and returns the observed result. */
@@ -52,10 +44,21 @@ public final class TlsProbe {
         long start = System.nanoTime();
         Properties properties = new Properties();
         endpoint.baseConnectionProperties().forEach(properties::setProperty);
-        if (testCase.useTruststore() && truststoreUrl != null && !truststoreUrl.isBlank()) {
-            properties.setProperty("trustCertificateKeyStoreUrl", truststoreUrl);
-            properties.setProperty("trustCertificateKeyStorePassword", truststorePassword);
-            properties.setProperty("trustCertificateKeyStoreType", truststoreType);
+
+        KeyStoreSettings truststore = config.truststore();
+        if (testCase.useTruststore() && truststore != null && !truststore.url().isBlank()) {
+            properties.setProperty("trustCertificateKeyStoreUrl", truststore.url());
+            properties.setProperty("trustCertificateKeyStorePassword", truststore.password());
+            properties.setProperty("trustCertificateKeyStoreType", truststore.type());
+        }
+
+        // The client certificate is a property of the driver, not of the mode: the driver offers
+        // it whenever the server asks for one, which it does only over TLS.
+        KeyStoreSettings clientKeyStore = config.clientKeyStore(testCase.clientCertificate());
+        if (clientKeyStore != null && !clientKeyStore.url().isBlank()) {
+            properties.setProperty("clientCertificateKeyStoreUrl", clientKeyStore.url());
+            properties.setProperty("clientCertificateKeyStorePassword", clientKeyStore.password());
+            properties.setProperty("clientCertificateKeyStoreType", clientKeyStore.type());
         }
 
         String url = endpoint.jdbcUrl(query);
@@ -72,10 +75,27 @@ public final class TlsProbe {
             // Connector/J reports a failed handshake as CJException, which is a RuntimeException
             // rather than a SQLException, so both have to be caught for the failure to be
             // classified rather than escaping as an unhandled error.
+            ServerProfile profile = config.server(endpoint.name());
+            boolean serverRequiresClientCertificate = profile != null
+                    && profile.requiresClientCertificate();
+            ClientCertificate presented = effectiveClientCertificate(testCase);
             return new ProbeResult(endpoint.name(), endpoint.host(), endpoint.port(),
-                    testCase.variant(), testCase.mode(), classifyFailure(e), null, null,
-                    rootMessage(e), elapsedMillis(start));
+                    testCase.variant(), testCase.mode(),
+                    classifyFailure(e, presented, serverRequiresClientCertificate),
+                    null, null, rootMessage(e), elapsedMillis(start));
         }
+    }
+
+    /**
+     * The certificate the driver is actually able to present.
+     *
+     * <p>A client certificate only travels inside the TLS handshake, so a mode that turns TLS
+     * off leaves the client without one no matter what the key store holds. The account then
+     * turns the client away, which is a different outcome from the one a rejected certificate
+     * produces.
+     */
+    static ClientCertificate effectiveClientCertificate(ProbeCase testCase) {
+        return testCase.mode() == SslMode.DISABLED ? ClientCertificate.NONE : testCase.clientCertificate();
     }
 
     /**
@@ -99,13 +119,26 @@ public final class TlsProbe {
     /**
      * Classifies a failed connection attempt.
      *
-     * <p>The cause chain is scanned in two passes on purpose. A rejected certificate usually
+     * <p>The cause chain is scanned in several passes on purpose. A rejected certificate usually
      * surfaces as an {@code SSLHandshakeException} wrapping a
      * {@code CertPathValidatorException}, so a single pass that stopped at the outermost
      * exception would report every certificate problem as a generic TLS failure and lose the
      * distinction that makes this PoC worthwhile.
      */
     static ProbeOutcome classifyFailure(Throwable error) {
+        return classifyFailure(error, ClientCertificate.NONE, false);
+    }
+
+    /**
+     * Classifies a failed connection attempt, taking the mutual TLS context into account.
+     *
+     * @param error                         the failure to classify
+     * @param clientCertificate             the client certificate the driver was asked to present
+     * @param serverRequiresClientCertificate whether the account demands one
+     */
+    static ProbeOutcome classifyFailure(Throwable error,
+                                        ClientCertificate clientCertificate,
+                                        boolean serverRequiresClientCertificate) {
         List<Throwable> causes = causeChain(error);
 
         for (Throwable cause : causes) {
@@ -130,6 +163,18 @@ public final class TlsProbe {
             }
         }
 
+        // The server rejected the client certificate during the handshake. These are TLS alerts
+        // that the client raises, so they have to be recognised before the generic TLS pass.
+        for (Throwable cause : causes) {
+            String message = lowerCaseMessage(cause);
+            if (message.contains("bad_certificate")
+                    || message.contains("unknown_ca")
+                    || message.contains("certificate_required")
+                    || message.contains("certificate_unknown")) {
+                return ProbeOutcome.FAILED_CLIENT_CERTIFICATE;
+            }
+        }
+
         for (Throwable cause : causes) {
             String message = lowerCaseMessage(cause);
             String type = cause.getClass().getName();
@@ -146,7 +191,27 @@ public final class TlsProbe {
             }
         }
 
+        // The handshake was fine and the server refused the account. On an account that demands a
+        // client certificate that means the certificate was missing or was not the one the
+        // account calls for, because the only thing that differs between the cases is the
+        // certificate the driver offers.
+        if (serverRequiresClientCertificate
+                && clientCertificate != ClientCertificate.TRUSTED
+                && mentionsAccessDenied(causes)) {
+            return ProbeOutcome.FAILED_CLIENT_CERTIFICATE;
+        }
+
         return ProbeOutcome.FAILED_OTHER;
+    }
+
+    /** Whether the failure is the server refusing the account. */
+    private static boolean mentionsAccessDenied(List<Throwable> causes) {
+        for (Throwable cause : causes) {
+            if (lowerCaseMessage(cause).contains("access denied for user")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The chain of causes, outermost first, without cycles. */

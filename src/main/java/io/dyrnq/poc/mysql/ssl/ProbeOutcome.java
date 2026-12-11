@@ -24,6 +24,15 @@ public enum ProbeOutcome {
     /** TLS could not be negotiated at all, for example because the server does not offer TLS. */
     FAILED_TLS,
 
+    /**
+     * The server refused the connection because the client did not present an acceptable client
+     * certificate: none at all, or one the server does not accept.
+     *
+     * <p>This is the outcome that belongs to mutual TLS rather than to {@code sslMode}: the
+     * decision was made by the server, not by the client.
+     */
+    FAILED_CLIENT_CERTIFICATE,
+
     /** The attempt failed for a reason unrelated to TLS. */
     FAILED_OTHER;
 

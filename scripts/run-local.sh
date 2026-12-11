@@ -2,9 +2,10 @@
 #
 # Runs the whole sslMode matrix locally, against the docker compose fixtures.
 #
-#   ./scripts/run-local.sh                 run every case
+#   ./scripts/run-local.sh                    run every case
 #   ./scripts/run-local.sh --mode=VERIFY_CA   run one mode
-#   ./scripts/run-local.sh --no-legacy     skip the deprecated properties
+#   ./scripts/run-local.sh --no-legacy        skip the deprecated properties
+#   ./scripts/run-local.sh --client-certs-only  run only the mutual TLS cases
 #
 # Any argument is passed straight through to the probe, so
 #   ./scripts/run-local.sh --server=selfsigned --markdown=report.md
@@ -33,13 +34,15 @@ docker compose build >/dev/null
 echo "==> starting the fixture servers"
 docker compose up -d --wait
 
-echo "==> building the client truststore"
-./scripts/prepare-truststore.sh >/dev/null
+echo "==> building the client key stores"
+./scripts/prepare-keystores.sh >/dev/null
 
 echo "==> building the probe"
 mvn -q -B -DskipTests package
 
 echo
 java -jar target/poc-mysql.jar \
-    --truststore=truststore.p12 \
+    --truststore=target/keystores/truststore.p12 \
+    --client-keystore=target/keystores/client.p12 \
+    --impostor-keystore=target/keystores/impostor.p12 \
     "$@"

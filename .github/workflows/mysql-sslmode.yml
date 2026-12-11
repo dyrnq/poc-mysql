@@ -69,6 +69,8 @@ jobs:
             args: --mode=VERIFY_IDENTITY --no-legacy
           - name: deprecated properties
             args: --legacy-only
+          - name: client certificates
+            args: --client-certs-only
 
     steps:
       - uses: actions/checkout@v7
@@ -102,14 +104,16 @@ jobs:
       - name: Start the fixture servers
         run: docker compose up -d --wait
 
-      - name: Build the client truststore
-        run: ./scripts/prepare-truststore.sh
+      - name: Build the client key stores
+        run: ./scripts/prepare-keystores.sh
 
       - name: Verify ${{ matrix.name }}
         run: |
           java -jar target/poc-mysql.jar \
             ${{ matrix.args }} \
-            --truststore=truststore.p12 \
+            --truststore=target/keystores/truststore.p12 \
+            --client-keystore=target/keystores/client.p12 \
+            --impostor-keystore=target/keystores/impostor.p12 \
             --markdown=report.md
 
       - name: Publish the report

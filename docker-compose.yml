@@ -8,6 +8,12 @@
 #   notls         TLS off entirely
 #   require-tls   TLS on and mandatory, the server refuses unencrypted connections
 #
+# The fifth one turns the tables: it is an ordinary TLS server, but the accounts it offers
+# demand a client certificate, so what decides the outcome is the client rather than the mode:
+#
+#   mtls          TLS on, and the accounts require a client certificate
+#                (REQUIRE SUBJECT for one of them, plain REQUIRE X509 for the other)
+#
 # Ports are fixed so that poc.properties can point at them unchanged.
 
 name: poc-mysql
@@ -101,5 +107,36 @@ services:
       - --tls-version=TLSv1.2,TLSv1.3
       - --require_secure_transport=ON
     healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-prootpass", "--ssl-mode=REQUIRED", "--silent"]
+      <<: *mysql-healthcheck
+
+  # Mutual TLS. The server is an ordinary TLS server; what makes it different is the accounts,
+  # which are created with REQUIRE SUBJECT and REQUIRE X509 and therefore demand a client
+  # certificate.
+  #
+  # --ssl-ca is the CA the server uses to verify client certificates, so it is the same CA that
+  # signed the server certificate, and the same one the client certificate is signed by.
+  mtls:
+    image: poc-mysql/mysql-tls:local
+    build:
+      context: .
+      dockerfile: docker/mysql-tls/Dockerfile
+    container_name: poc-mysql-mtls
+    ports:
+      - "13311:3306"
+    environment: *mysql-environment
+    volumes:
+      - ./docker/mysql-mtls/init.sql:/init/init.sql:ro
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --ssl-ca=/certs/ca.pem
+      - --ssl-cert=/certs/server-cert.pem
+      - --ssl-key=/certs/server-key.pem
+      - --tls-version=TLSv1.2,TLSv1.3
+      - --init-file=/init/init.sql
+    healthcheck:
+      # The root account does not require a client certificate, so the server can be pinged
+      # without one even though it asks every client for a certificate.
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-prootpass", "--ssl-mode=REQUIRED", "--silent"]
       <<: *mysql-healthcheck

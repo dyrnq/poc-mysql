@@ -11,11 +11,18 @@ package io.dyrnq.poc.mysql.ssl;
  * @param hostnameMatches  whether the server certificate covers the host that is dialled
  * @param serverForcesTls  whether the server rejects unencrypted connections
  *                         ({@code require_secure_transport=ON})
+ * @param requiresClientCertificate whether the account being authenticated demands a client
+ *                         certificate ({@code REQUIRE X509})
+ * @param requiresClientCertificateSubject whether the account also binds the certificate to
+ *                         itself, so that only the certificate with the matching subject is
+ *                         accepted ({@code REQUIRE SUBJECT})
  */
 public record ServerProfile(String name,
                             ServerEndpoint endpoint,
                             boolean tlsSupported,
                             boolean certTrusted,
                             boolean hostnameMatches,
-                            boolean serverForcesTls) {
+                            boolean serverForcesTls,
+                            boolean requiresClientCertificate,
+                            boolean requiresClientCertificateSubject) {
 }

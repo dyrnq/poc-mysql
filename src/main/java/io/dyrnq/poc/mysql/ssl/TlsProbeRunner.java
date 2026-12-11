@@ -49,6 +49,14 @@ public final class TlsProbeRunner {
         if (options.truststore != null) {
             config = config.withTruststore(options.truststore, options.truststorePassword);
         }
+        if (options.clientKeystore != null) {
+            config = config.withClientKeyStore(ClientCertificate.TRUSTED,
+                    options.clientKeystore, options.clientKeystorePassword);
+        }
+        if (options.impostorKeystore != null) {
+            config = config.withClientKeyStore(ClientCertificate.IMPOSTOR,
+                    options.impostorKeystore, options.impostorKeystorePassword);
+        }
         if (options.user != null || options.password != null || options.database != null) {
             config = config.withCredentials(options.user, options.password, options.database);
         }
@@ -76,12 +84,11 @@ public final class TlsProbeRunner {
         System.out.println("MySQL Connector/J sslMode matrix");
         System.out.println("  driver      : " + driverVersion());
         System.out.println("  java        : " + System.getProperty("java.version"));
-        System.out.println("  truststore  : " + config.truststoreUrl());
+        System.out.println("  truststore  : " + config.truststore().url());
         System.out.println("  cases       : " + expectations.size());
         System.out.println();
 
-        TlsProbe probe = new TlsProbe(config.truststoreUrl(), config.truststorePassword(),
-                config.truststoreType());
+        TlsProbe probe = new TlsProbe(config);
 
         List<Check> checks = new ArrayList<>(expectations.size());
         for (ProbeExpectation expectation : expectations) {
@@ -159,6 +166,18 @@ public final class TlsProbeRunner {
             }
         }
 
+        if (options.clientCertificateCases) {
+            for (ProbeExpectation expectation : ProbeMatrix.forClientCertificates(config)) {
+                if (!options.modes.isEmpty()
+                        && !options.modes.contains(expectation.testCase().mode().name())) {
+                    continue;
+                }
+                if (serverFilter.isEmpty() || serverFilter.contains(expectation.testCase().endpoint().name())) {
+                    expectations.add(expectation);
+                }
+            }
+        }
+
         return expectations;
     }
 
@@ -218,6 +237,7 @@ public final class TlsProbeRunner {
         final Set<String> servers = new LinkedHashSet<>();
         boolean sslModeCases = true;
         boolean includeLegacy = true;
+        boolean clientCertificateCases;
         boolean list;
         String host;
         Integer port;
@@ -226,6 +246,10 @@ public final class TlsProbeRunner {
         String database;
         String truststore;
         String truststorePassword;
+        String clientKeystore;
+        String clientKeystorePassword;
+        String impostorKeystore;
+        String impostorKeystorePassword;
         String markdown;
 
         static Options parse(String[] args) {
@@ -246,6 +270,11 @@ public final class TlsProbeRunner {
                         options.includeLegacy = true;
                     }
                     case "no-legacy" -> options.includeLegacy = false;
+                    case "client-certs-only" -> {
+                        options.sslModeCases = false;
+                        options.includeLegacy = false;
+                        options.clientCertificateCases = true;
+                    }
                     case "list" -> options.list = true;
                     case "host" -> options.host = value;
                     case "port" -> options.port = Integer.valueOf(value);
@@ -254,6 +283,10 @@ public final class TlsProbeRunner {
                     case "database" -> options.database = value;
                     case "truststore" -> options.truststore = value;
                     case "truststore-password" -> options.truststorePassword = value;
+                    case "client-keystore" -> options.clientKeystore = value;
+                    case "client-keystore-password" -> options.clientKeystorePassword = value;
+                    case "impostor-keystore" -> options.impostorKeystore = value;
+                    case "impostor-keystore-password" -> options.impostorKeystorePassword = value;
                     case "markdown" -> options.markdown = value;
                     case "help" -> {
                         printUsage();
@@ -280,9 +313,12 @@ public final class TlsProbeRunner {
                       --mode=<MODE[,MODE]>   Only run these sslMode values
                                               (DISABLED, PREFERRED, REQUIRED, VERIFY_CA, VERIFY_IDENTITY)
                       --server=<NAME[,NAME]> Only run against these servers
-                                              (tls-ca, tls-ca-alias, selfsigned, notls, require-tls)
+                                              (tls-ca, tls-ca-alias, selfsigned, notls, require-tls,
+                                              mtls, mtls-any)
                       --legacy-only          Only run the deprecated useSSL/requireSSL cases
                       --no-legacy            Skip the deprecated useSSL/requireSSL cases
+                      --client-certs-only    Only run the mutual TLS cases, against the server
+                                              whose account demands a client certificate
                       --host=<host>          Override the host of every server
                       --port=<port>          Override the port of every server
                       --user=<user>          Override the database user
@@ -290,6 +326,13 @@ public final class TlsProbeRunner {
                       --database=<name>      Override the database name
                       --truststore=<path>    PKCS12 truststore holding the CA certificate
                       --truststore-password=<pw>
+                      --client-keystore=<path>
+                                              PKCS12 key store holding the client certificate
+                      --client-keystore-password=<pw>
+                      --impostor-keystore=<path>
+                                              PKCS12 key store holding the client certificate
+                                              whose subject does not match the account
+                      --impostor-keystore-password=<pw>
                       --markdown=<path>      Write a Markdown report
                       --list                 Print the expectations and exit
                       --help                 Print this help

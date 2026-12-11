@@ -9,6 +9,10 @@ The point is not to show that TLS works. It is to show, per mode, **what the dri
 does** - encrypted or not, authenticated or not, and what happens when the server does not play
 along.
 
+The same idea is then applied to the half of TLS that `sslMode` does not describe: **mutual
+TLS**, where the server also demands a certificate from the client. That half has its own
+matrix, its own fixture account and its own findings.
+
 ---
 
 ## The five modes
@@ -49,7 +53,7 @@ There is no legacy equivalent for `VERIFY_IDENTITY`. The legacy properties are i
 
 ## What the matrix shows
 
-Four fixture servers, each differing in exactly one security relevant property, so that every
+Five fixture servers, each differing in exactly one security relevant property, so that every
 column isolates one rule:
 
 | Server | TLS | Certificate | Hostname | Enforces TLS |
@@ -60,7 +64,7 @@ column isolates one rule:
 | `notls` | **no** | - | - | no |
 | `require-tls` | yes | signed by the test CA | matches | **yes** |
 
-Running the whole matrix produces this, all 51 cases passing:
+Running the whole matrix produces this, all 51 cases of this matrix passing:
 
 | Server | `DISABLED` | `PREFERRED` | `REQUIRED` | `VERIFY_CA` | `VERIFY_IDENTITY` |
 |---|---|---|---|---|---|
@@ -87,6 +91,69 @@ itself - `SHOW SESSION STATUS LIKE 'Ssl_cipher'` - whether the session is runnin
 
 ---
 
+## Mutual TLS: the other direction
+
+`sslMode` describes one half of the TLS handshake only: how the **client validates the server**.
+The other half - how the **server validates the client** - is a separate mechanism, and it is
+what mutual TLS adds. A client certificate is a property of the driver, not of the mode: the
+driver offers it whenever the server asks for one.
+
+The `mtls` fixture is an ordinary TLS server with `--ssl-ca`, so it asks every client for a
+certificate. It offers two accounts, and the difference between them is the whole point:
+
+| Account | Created with | What it demands |
+|---|---|---|
+| `pocmtls` | `REQUIRE SUBJECT '/CN=pocmtls'` | a certificate whose subject is exactly this one |
+| `pocx509` | `REQUIRE X509` | any certificate signed by the CA |
+
+The client side of the matrix offers three states: no certificate at all, the certificate that
+was issued for the account, and an *impostor* certificate - signed by the very same CA, but with
+the subject `CN=impostor`. Two accounts × five modes × three certificates gives 30 cases.
+
+Against the account that binds the subject (`pocmtls`):
+
+| Client certificate | `DISABLED` | `PREFERRED` … `VERIFY_IDENTITY` |
+|---|---|---|
+| none | **rejected: client certificate** | **rejected: client certificate** |
+| matching CN | **rejected: client certificate** | encrypted, authenticated |
+| mismatched CN | **rejected: client certificate** | **rejected: client certificate** |
+
+Against the account that only asks for a certificate (`pocx509`):
+
+| Client certificate | `DISABLED` | `PREFERRED` … `VERIFY_IDENTITY` |
+|---|---|---|
+| none | **rejected: client certificate** | **rejected: client certificate** |
+| matching CN | **rejected: client certificate** | encrypted, authenticated |
+| mismatched CN | **rejected: client certificate** | encrypted, authenticated |
+
+Four findings are worth spelling out:
+
+- **A client certificate cannot travel over a plaintext connection.** It only exists inside the
+  TLS handshake, so `DISABLED` can never satisfy an account that demands one - the driver has
+  nothing to present and the account turns the client away.
+- **`REQUIRE X509` alone does not bind the certificate to the account.** The manual is explicit
+  about it: with `REQUIRE X509` "the exact certificate, issuer, and subject are not significant.
+  The only requirement is that it should be possible to verify its signature using one of the CA
+  certificates". The impostor certificate is signed by that very CA, so the account lets it in -
+  it authenticates a client as *somebody*, not as *this user*. `REQUIRE SUBJECT` is what binds
+  the identity, and only the account that uses it refuses the impostor.
+  ([MySQL manual](https://dev.mysql.com/doc/refman/8.4/en/create-user.html))
+- **`REQUIRE` takes one TLS option, not a list.** The obvious way to write the strict account -
+  `REQUIRE X509 AND SUBJECT '/CN=pocmtls'` - is a syntax error in MySQL 8.0 (error 1064, near
+  `AND`), and so is `REQUIRE SSL AND X509`. `REQUIRE SUBJECT` asks for a valid client
+  certificate anyway, since that is what the subject is compared against, so it alone does the
+  job.
+
+  The same trap sits in the fixture itself: `CREATE USER IF NOT EXISTS` leaves an existing
+  account exactly as it is, so an account whose definition changed in the init file keeps the
+  old one in the data directory. The fixture drops and recreates the accounts on every start for
+  exactly that reason.
+- **The mode still decides how much the client trusts the server.** Presenting a client
+  certificate does not make the client any more trusting: against a server whose certificate does
+  not chain to the CA, `VERIFY_CA` and `VERIFY_IDENTITY` still refuse the connection.
+
+---
+
 ## Running it locally
 
 Requirements: Docker, a JDK 21 and Maven.
@@ -96,8 +163,8 @@ Requirements: Docker, a JDK 21 and Maven.
 ```
 
 The script generates the certificates, builds the fixture images, starts the servers, builds the
-client truststore, runs the whole matrix and tears the servers down again. It prints one line per
-case and exits non-zero if anything did not behave as documented.
+client key stores, runs the whole matrix (81 cases) and tears the servers down again. It prints
+one line per case and exits non-zero if anything did not behave as documented.
 
 To narrow it down:
 
@@ -106,6 +173,7 @@ To narrow it down:
 ./scripts/run-local.sh --server=selfsigned       # one server against every mode
 ./scripts/run-local.sh --no-legacy               # skip the deprecated properties
 ./scripts/run-local.sh --legacy-only             # only the deprecated properties
+./scripts/run-local.sh --client-certs-only       # only the mutual TLS cases
 ./scripts/run-local.sh --markdown=report.md      # write a Markdown report
 ```
 
@@ -116,25 +184,34 @@ docker compose ps
 docker compose exec tls-ca mysql -upoc -ppocpass pocdb -e "SHOW SESSION STATUS LIKE 'Ssl_cipher'"
 ```
 
-### The truststore
+### The key stores
 
-Connector/J loads truststores through `java.security.KeyStore`, so a raw PEM file is **not**
-accepted: `trustCertificateKeyStoreUrl` has to point at a JKS or PKCS12 file.
-[`scripts/prepare-truststore.sh`](scripts/prepare-truststore.sh) does the conversion with
-`keytool`, which is why a PEM CA is not enough on its own.
+Connector/J loads key stores through `java.security.KeyStore`, so a raw PEM file is **not**
+accepted: `trustCertificateKeyStoreUrl` and `clientCertificateKeyStoreUrl` have to point at a JKS
+or PKCS12 file. [`scripts/prepare-keystores.sh`](scripts/prepare-keystores.sh) does the
+conversion with `keytool`, which is why a PEM CA is not enough on its own. It builds three
+stores under `target/keystores/`:
+
+| Store | Contents |
+|---|---|
+| `truststore.p12` | the CA, so the driver can validate the server certificate |
+| `client.p12` | the client certificate and its key, for mutual TLS |
+| `impostor.p12` | the same, with a certificate whose CN does not match the account |
 
 ### The certificates
 
 [`certs/`](certs/) holds throwaway TLS material for the fixtures, committed so that a fresh
 checkout works without any setup. The private keys are not secrets and must never be reused
 anywhere: they are published here on purpose, and they only ever guard a local test container.
-[`scripts/generate-certs.sh`](scripts/generate-certs.sh) regenerates the whole set.
+[`scripts/generate-certs.sh`](scripts/generate-certs.sh) regenerates whatever is missing, and
+reissues whatever no longer chains to the CA - it never rotates the CA behind the certificates
+that depend on it, because that would silently invalidate the running fixtures.
 
 ---
 
 ## The pipeline
 
-[`.github/workflows/mysql-sslmode.yml`](.github/workflows/mysql-sslmode.yml) runs six
+[`.github/workflows/mysql-sslmode.yml`](.github/workflows/mysql-sslmode.yml) runs eight
 independent checks, each a separate job with its own result:
 
 | Job | Verifies |
@@ -146,6 +223,7 @@ independent checks, each a separate job with its own result:
 | `sslMode VERIFY_CA` | `VERIFY_CA` against every server |
 | `sslMode VERIFY_IDENTITY` | `VERIFY_IDENTITY` against every server |
 | `deprecated properties` | that each legacy combination behaves like its documented equivalent |
+| `client certificates` | the mutual TLS matrix: every mode against every client certificate |
 
 `fail-fast` is off so that one broken expectation does not hide the others. Each job writes a
 Markdown table into the run summary, and dumps the server logs if it fails.
@@ -163,11 +241,15 @@ src/main/java/io/dyrnq/poc/mysql/ssl/
   LegacySslProperties.java     the deprecated properties and their documented translation
   ProbeMatrix.java             derives the expected outcome of every mode from the rules
   TlsProbe.java                performs one connection and classifies the result
-  ProbeOutcome.java            connected/encrypted, and the three ways a connection can be refused
+  ProbeOutcome.java            connected/encrypted, and the ways a connection can be refused
+  ProbeCase.java               one scenario: a server, a client configuration, a certificate
+  ClientCertificate.java       the client certificate the driver presents
+  ServerProfile.java           what a server offers and what its account demands
   TlsProbeRunner.java          the command line entry point
 docker/mysql-*/Dockerfile      the three fixture images
-docker-compose.yml             the four fixture servers
-scripts/                       certificate, truststore and local run scripts
+docker/mysql-mtls/init.sql     the two accounts that demand a client certificate
+docker-compose.yml             the fixture servers
+scripts/                       certificate, key store and local run scripts
 ```
 
 [`ProbeMatrix`](src/main/java/io/dyrnq/poc/mysql/ssl/ProbeMatrix.java) derives the expectations
@@ -179,8 +261,15 @@ as the specification. The probe then checks the running driver against that deri
 ## Notes
 
 - **MySQL 8.0 is required for the `notls` fixture.** The `--skip-ssl` option was removed in MySQL
-  8.4, where TLS can no longer be switched off at all. The other three fixtures work on any
-  version.
+  8.4, where TLS can no longer be switched off at all. The other fixtures work on any version.
+- **The client certificate is a driver property, not a mode.** Connector/J offers the certificate
+  whenever the server asks for one, so it is passed as
+  `clientCertificateKeyStoreUrl` / `clientCertificateKeyStorePassword` / `clientCertificateKeyStoreType`.
+  There is no `sslMode` value that switches it on.
+- **A server that demands a client certificate does not fail the handshake.** MySQL does not set
+  `SSL_VERIFY_FAIL_IF_NO_PEER_CERT`, so the TLS handshake completes even when the client presents
+  no certificate; the account rejects it afterwards. That is why the refusal shows up as an
+  ordinary "access denied" and has to be recognised in the context of the account.
 - **`allowPublicKeyRetrieval=true` is set** because the `caching_sha2_password` accounts in the
   fixtures authenticate over a plaintext channel in the `DISABLED` and `PREFERRED`-fallback cases.
   Over a plaintext channel that means fetching the server's RSA public key without encryption, so
