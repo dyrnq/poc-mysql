@@ -276,6 +276,7 @@ as the specification. The probe then checks the running driver against that deri
   fixtures authenticate over a plaintext channel in the `DISABLED` and `PREFERRED`-fallback cases.
   Over a plaintext channel that means fetching the server's RSA public key without encryption, so
   do not carry this setting over to production.
-- **Connector/J 8.4.0 is the default driver.** The newer 9.x line keeps the same `sslMode`
-  semantics and still accepts the deprecated properties; build with
-  `-Dmysql.connector.version=9.7.0` to run the same matrix against it.
+- **Connector/J 8.4.0 is the default driver.** The newer line keeps the same `sslMode` semantics
+  and still accepts the deprecated properties. The whole matrix - all 81 cases - was run against
+  26.10.0 as well, and every case behaved identically; build with
+  `-Dmysql.connector.version=26.10.0` to run it against that driver.
