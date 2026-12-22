@@ -165,8 +165,18 @@ Requirements: Docker, a JDK 21 and Maven.
 ```
 
 The script generates the certificates, builds the fixture images, starts the servers, builds the
-client key stores, runs the whole matrix (81 cases) and tears the servers down again. It prints
-one line per case and exits non-zero if anything did not behave as documented.
+client key stores, runs the matrix (the 51 cases that do not involve a client certificate) and
+tears the servers down again. It prints one line per case and exits non-zero if anything did not
+behave as documented.
+
+The other 30 cases - the ones that present a client certificate - are a separate run, because
+they only make sense against the `mtls` fixture and their expectations are derived differently:
+
+```bash
+./scripts/run-local.sh --client-certs-only
+```
+
+Between them the two runs are the 81 cases the pipeline covers.
 
 To narrow it down:
 
