@@ -8,6 +8,9 @@ on:
 
 env:
   # Keep in sync with the FROM line in docker/mysql-*/Dockerfile. The cache key changes with it.
+  # 8.0.46 is the last release of the 8.0 series, which went end of life on 2026-04-30. It
+  # stays because the notls fixture needs a server that can still turn TLS off, and --skip-ssl
+  # was removed in 8.4. Every other fixture could move to the 8.4 LTS line.
   MYSQL_IMAGE: mysql:8.0.46
 
 jobs:

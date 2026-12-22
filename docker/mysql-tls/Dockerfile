@@ -2,6 +2,10 @@
 #
 # The certificate is baked into the image rather than bind mounted so that mysqld always sees a
 # private key it owns and that only it can read.
+#
+# 8.0.46 is the last release of the 8.0 series, which went end of life on 2026-04-30. This
+# image could move to the 8.4 LTS line; the fixture set stays on 8.0 because the notls fixture
+# needs --skip-ssl, which was removed in 8.4.
 FROM mysql:8.0.46
 
 USER root

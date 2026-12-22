@@ -274,6 +274,11 @@ as the specification. The probe then checks the running driver against that deri
 
 - **MySQL 8.0 is required for the `notls` fixture.** The `--skip-ssl` option was removed in MySQL
   8.4, where TLS can no longer be switched off at all. The other fixtures work on any version.
+- **The fixtures are pinned to `mysql:8.0.46`, the last release of the 8.0 series.** The 8.0
+  line reached end of life on 2026-04-30, so that image no longer receives fixes from Oracle.
+  The pin is a deliberate trade: 8.0 is the newest version in which TLS can still be switched
+  off, which is exactly what the `notls` fixture needs to exist. Everything else could move to
+  the 8.4 LTS line tomorrow; the `notls` fixture is what holds the project on 8.0.
 - **The client certificate is a driver property, not a mode.** Connector/J offers the certificate
   whenever the server asks for one, so it is passed as
   `clientCertificateKeyStoreUrl` / `clientCertificateKeyStorePassword` / `clientCertificateKeyStoreType`.
