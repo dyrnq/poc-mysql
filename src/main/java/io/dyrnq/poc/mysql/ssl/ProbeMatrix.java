@@ -120,14 +120,26 @@ public final class ProbeMatrix {
         }
 
         return switch (clientCertificate) {
-            // The certificate is the one the account calls for, so the server lets the client in.
-            case TRUSTED -> clientSide;
+            // The certificate says it may authenticate a server and nothing else. The server
+            // verifies it against the "ssl_client" purpose and finds nothing that serves that
+            // purpose, so it refuses the certificate during the handshake - before the account
+            // is consulted at all, which is why this holds for the lax account too.
+            case TRUSTED_WITH_SERVER_EKU -> ProbeExpectation.reject(testCase,
+                    ProbeOutcome.FAILED_CLIENT_CERTIFICATE);
+            // The subject is the one the account calls for, so the server lets the client in.
+            // The alternative name of the certificate makes no difference: the account compares
+            // the subject and nothing else, so a certificate that carries a misleading
+            // alternative name is as good as the plain one. The same goes for a certificate with
+            // no extended key usage, which is restricted to no purpose and so serves every one.
+            case TRUSTED, TRUSTED_WITH_MISLEADING_SAN, TRUSTED_WITHOUT_EKU -> clientSide;
             // Nothing was offered, so the account that demands a certificate turns the client away.
             case NONE -> ProbeExpectation.reject(testCase, ProbeOutcome.FAILED_CLIENT_CERTIFICATE);
             // The certificate belongs to somebody else. Whether that matters depends on the
             // account: REQUIRE X509 only checks that the certificate was signed by the CA, so
             // unless the account also binds the subject, this certificate is good enough.
-            case IMPOSTOR -> profile.requiresClientCertificateSubject()
+            // Carrying the account's own alternative name does not make it the account's: the
+            // subject is still the one that is compared.
+            case IMPOSTOR, IMPOSTOR_WITH_ACCOUNT_SAN -> profile.requiresClientCertificateSubject()
                     ? ProbeExpectation.reject(testCase, ProbeOutcome.FAILED_CLIENT_CERTIFICATE)
                     : clientSide;
         };

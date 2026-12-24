@@ -53,9 +53,25 @@ public final class TlsProbeRunner {
             config = config.withClientKeyStore(ClientCertificate.TRUSTED,
                     options.clientKeystore, options.clientKeystorePassword);
         }
+        if (options.misleadingSanKeystore != null) {
+            config = config.withClientKeyStore(ClientCertificate.TRUSTED_WITH_MISLEADING_SAN,
+                    options.misleadingSanKeystore, options.misleadingSanKeystorePassword);
+        }
+        if (options.serverEkuKeystore != null) {
+            config = config.withClientKeyStore(ClientCertificate.TRUSTED_WITH_SERVER_EKU,
+                    options.serverEkuKeystore, options.serverEkuKeystorePassword);
+        }
+        if (options.noEkuKeystore != null) {
+            config = config.withClientKeyStore(ClientCertificate.TRUSTED_WITHOUT_EKU,
+                    options.noEkuKeystore, options.noEkuKeystorePassword);
+        }
         if (options.impostorKeystore != null) {
             config = config.withClientKeyStore(ClientCertificate.IMPOSTOR,
                     options.impostorKeystore, options.impostorKeystorePassword);
+        }
+        if (options.impostorPocSanKeystore != null) {
+            config = config.withClientKeyStore(ClientCertificate.IMPOSTOR_WITH_ACCOUNT_SAN,
+                    options.impostorPocSanKeystore, options.impostorPocSanKeystorePassword);
         }
         if (options.user != null || options.password != null || options.database != null) {
             config = config.withCredentials(options.user, options.password, options.database);
@@ -248,8 +264,16 @@ public final class TlsProbeRunner {
         String truststorePassword;
         String clientKeystore;
         String clientKeystorePassword;
+        String misleadingSanKeystore;
+        String misleadingSanKeystorePassword;
+        String serverEkuKeystore;
+        String serverEkuKeystorePassword;
+        String noEkuKeystore;
+        String noEkuKeystorePassword;
         String impostorKeystore;
         String impostorKeystorePassword;
+        String impostorPocSanKeystore;
+        String impostorPocSanKeystorePassword;
         String markdown;
 
         static Options parse(String[] args) {
@@ -285,8 +309,17 @@ public final class TlsProbeRunner {
                     case "truststore-password" -> options.truststorePassword = value;
                     case "client-keystore" -> options.clientKeystore = value;
                     case "client-keystore-password" -> options.clientKeystorePassword = value;
+                    case "client-misleading-san-keystore" -> options.misleadingSanKeystore = value;
+                    case "client-misleading-san-keystore-password" ->
+                            options.misleadingSanKeystorePassword = value;
+                    case "client-server-eku-keystore" -> options.serverEkuKeystore = value;
+                    case "client-server-eku-keystore-password" -> options.serverEkuKeystorePassword = value;
+                    case "client-no-eku-keystore" -> options.noEkuKeystore = value;
+                    case "client-no-eku-keystore-password" -> options.noEkuKeystorePassword = value;
                     case "impostor-keystore" -> options.impostorKeystore = value;
                     case "impostor-keystore-password" -> options.impostorKeystorePassword = value;
+                    case "impostor-poc-san-keystore" -> options.impostorPocSanKeystore = value;
+                    case "impostor-poc-san-keystore-password" -> options.impostorPocSanKeystorePassword = value;
                     case "markdown" -> options.markdown = value;
                     case "help" -> {
                         printUsage();
@@ -329,10 +362,26 @@ public final class TlsProbeRunner {
                       --client-keystore=<path>
                                               PKCS12 key store holding the client certificate
                       --client-keystore-password=<pw>
+                      --client-misleading-san-keystore=<path>
+                                              PKCS12 key store holding the client certificate
+                                              whose subjectAltName names somebody else
+                      --client-misleading-san-keystore-password=<pw>
+                      --client-server-eku-keystore=<path>
+                                              PKCS12 key store holding the client certificate
+                                              whose extendedKeyUsage allows a server only
+                      --client-server-eku-keystore-password=<pw>
+                      --client-no-eku-keystore=<path>
+                                              PKCS12 key store holding the client certificate
+                                              that carries no extendedKeyUsage at all
+                      --client-no-eku-keystore-password=<pw>
                       --impostor-keystore=<path>
                                               PKCS12 key store holding the client certificate
                                               whose subject does not match the account
                       --impostor-keystore-password=<pw>
+                      --impostor-poc-san-keystore=<path>
+                                              PKCS12 key store holding the client certificate
+                                              whose subjectAltName names the account
+                      --impostor-poc-san-keystore-password=<pw>
                       --markdown=<path>      Write a Markdown report
                       --list                 Print the expectations and exit
                       --help                 Print this help

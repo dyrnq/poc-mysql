@@ -125,6 +125,113 @@ class ClientCertificateMatrixTest {
     }
 
     @Test
+    @DisplayName("the alternative name of the client certificate does not decide the outcome")
+    void theAlternativeNameIsIgnored() {
+        // The certificate carries the subject of the account but an alternative name that belongs
+        // to somebody else. If the server read the alternative name it would turn this client
+        // away, so being let in shows that it only ever looks at the subject.
+        ProbeExpectation expectation =
+                expectation("mtls", SslMode.VERIFY_CA, ClientCertificate.TRUSTED_WITH_MISLEADING_SAN);
+
+        assertEquals(Boolean.TRUE, expectation.expectConnected());
+        assertEquals(Boolean.TRUE, expectation.expectEncrypted());
+    }
+
+    @Test
+    @DisplayName("the extended key usage of the client certificate does decide the outcome")
+    void theExtendedKeyUsageIsEnforced() {
+        // The certificate says it may be used to authenticate a server and nothing else. The
+        // server verifies the client certificate against the "ssl_client" purpose, which OpenSSL
+        // sets on its own when it is the one doing the verifying, so this certificate cannot serve
+        // that purpose and the handshake is refused.
+        ProbeExpectation expectation =
+                expectation("mtls", SslMode.VERIFY_CA, ClientCertificate.TRUSTED_WITH_SERVER_EKU);
+
+        assertEquals(Boolean.FALSE, expectation.expectConnected());
+        assertEquals(ProbeOutcome.FAILED_CLIENT_CERTIFICATE, expectation.expectFailure());
+    }
+
+    @Test
+    @DisplayName("a certificate with no extended key usage is good for every purpose")
+    void aCertificateWithoutAnExtendedKeyUsageIsAccepted() {
+        // The control for the certificate above. A certificate that carries no extended key usage
+        // is not restricted to any purpose, so it serves the "ssl_client" purpose as well - which
+        // shows that the refusal above is about the extended key usage and about nothing else.
+        ProbeExpectation expectation =
+                expectation("mtls", SslMode.VERIFY_CA, ClientCertificate.TRUSTED_WITHOUT_EKU);
+
+        assertEquals(Boolean.TRUE, expectation.expectConnected());
+        assertEquals(Boolean.TRUE, expectation.expectEncrypted());
+    }
+
+    @Test
+    @DisplayName("the extended key usage is enforced before the account is consulted")
+    void theExtendedKeyUsageIsEnforcedBeforeTheAccountIsConsulted() {
+        // The account that only asks for a certificate accepts anything the CA signed. It never
+        // gets the chance to, though: the handshake fails over the extended key usage first.
+        ProbeExpectation expectation =
+                expectation("mtls-any", SslMode.VERIFY_CA, ClientCertificate.TRUSTED_WITH_SERVER_EKU);
+
+        assertEquals(Boolean.FALSE, expectation.expectConnected());
+        assertEquals(ProbeOutcome.FAILED_CLIENT_CERTIFICATE, expectation.expectFailure());
+    }
+
+    @Test
+    @DisplayName("the alternative name cannot stand in for the subject")
+    void theAlternativeNameCannotImpersonateTheAccount() {
+        // The certificate belongs to somebody else but carries the alternative name of the
+        // account. If the server took the identity from the alternative name it would let this
+        // client in, so being turned away shows that the subject is what it compares.
+        ProbeExpectation expectation =
+                expectation("mtls", SslMode.VERIFY_CA, ClientCertificate.IMPOSTOR_WITH_ACCOUNT_SAN);
+
+        assertEquals(Boolean.FALSE, expectation.expectConnected());
+        assertEquals(ProbeOutcome.FAILED_CLIENT_CERTIFICATE, expectation.expectFailure());
+    }
+
+    @Test
+    @DisplayName("an account that only asks for a certificate accepts every certificate the CA signed")
+    void laxAccountAcceptsEveryCertificateTheCaSigned() {
+        // REQUIRE X509 asks for a certificate that chains to the CA and nothing more, so the
+        // subject and the alternative name of the certificate make no difference to it. The
+        // extended key usage is the one thing that does not get that far: the server refuses such
+        // a certificate during the handshake, before the account is consulted at all.
+        for (ClientCertificate clientCertificate : ClientCertificate.values()) {
+            if (clientCertificate == ClientCertificate.NONE
+                    || clientCertificate == ClientCertificate.TRUSTED_WITH_SERVER_EKU) {
+                continue;
+            }
+            ProbeExpectation expectation = expectation("mtls-any", SslMode.VERIFY_CA, clientCertificate);
+
+            assertEquals(Boolean.TRUE, expectation.expectConnected(),
+                    "the account only asks for a certificate, so it accepts " + clientCertificate);
+        }
+    }
+
+    @Test
+    @DisplayName("the outcome follows the purpose and the subject of the certificate")
+    void theOutcomeFollowsThePurposeAndTheSubject() {
+        // The rule the whole mutual TLS matrix rests on, in the order the server applies it: the
+        // certificate has to be usable for authenticating a client, and then the account compares
+        // the subject. The alternative name takes no part in either step.
+        for (ProbeExpectation expectation : ProbeMatrix.forClientCertificates(config())) {
+            ClientCertificate clientCertificate = expectation.testCase().clientCertificate();
+            if (expectation.testCase().mode() == SslMode.DISABLED) {
+                // A certificate cannot travel over a plaintext connection, whatever it says.
+                continue;
+            }
+            String server = expectation.testCase().endpoint().name();
+            boolean expected = clientCertificate.allowsClientAuthentication()
+                    && (server.equals("mtls")
+                            ? clientCertificate.subjectMatchesAccount()
+                            : clientCertificate.presentsCertificate());
+
+            assertEquals(expected, Boolean.TRUE.equals(expectation.expectConnected()),
+                    server + " / " + clientCertificate);
+        }
+    }
+
+    @Test
     @DisplayName("the ordinary matrix leaves the mutual TLS servers alone")
     void ordinaryMatrixSkipsTheMutualTlsServers() {
         for (ProbeExpectation expectation : ProbeMatrix.forMode(config(), SslMode.VERIFY_CA)) {

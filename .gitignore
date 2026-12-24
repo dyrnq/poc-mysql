@@ -15,3 +15,6 @@ target/
 # They live under target/keystores, which the target/ rule above already covers.
 truststore.p12
 target/keystores/
+
+# Reports written by the probe runs - build artifacts, not source.
+report*.md

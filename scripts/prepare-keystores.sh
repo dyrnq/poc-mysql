@@ -5,6 +5,15 @@
 #   truststore.p12   the CA, so the driver can validate the server certificate
 #   client.p12       the client key and certificate, for mutual TLS
 #   impostor.p12     the same, with a certificate whose CN does not match the account
+#   client-misleading-san.p12
+#                    the account's own CN, with a subjectAltName that names somebody else
+#   client-server-eku.p12
+#                    the account's own CN, with an extendedKeyUsage that allows the
+#                    certificate to authenticate a server and nothing else
+#   client-no-eku.p12
+#                    the account's own CN, with no extendedKeyUsage at all
+#   impostor-poc-san.p12
+#                    somebody else's CN, with the subjectAltName of the account
 #
 # Connector/J loads key stores through java.security.KeyStore, so a raw PEM file is not
 # accepted: trustCertificateKeyStoreUrl and clientCertificateKeyStoreUrl have to point at a JKS
@@ -20,6 +29,10 @@ KEYSTORE_DIR="${KEYSTORE_DIR:-target/keystores}"
 TRUSTSTORE="${TRUSTSTORE:-$KEYSTORE_DIR/truststore.p12}"
 CLIENT_KEYSTORE="${CLIENT_KEYSTORE:-$KEYSTORE_DIR/client.p12}"
 IMPOSTOR_KEYSTORE="${IMPOSTOR_KEYSTORE:-$KEYSTORE_DIR/impostor.p12}"
+MISLEADING_SAN_KEYSTORE="${MISLEADING_SAN_KEYSTORE:-$KEYSTORE_DIR/client-misleading-san.p12}"
+SERVER_EKU_KEYSTORE="${SERVER_EKU_KEYSTORE:-$KEYSTORE_DIR/client-server-eku.p12}"
+NO_EKU_KEYSTORE="${NO_EKU_KEYSTORE:-$KEYSTORE_DIR/client-no-eku.p12}"
+IMPOSTOR_POC_SAN_KEYSTORE="${IMPOSTOR_POC_SAN_KEYSTORE:-$KEYSTORE_DIR/impostor-poc-san.p12}"
 ALIAS="${ALIAS:-poc-mysql-ca}"
 STOREPASS="${STOREPASS:-changeit}"
 
@@ -94,3 +107,11 @@ build_client_keystore "$CERT_DIR/client-cert.pem" "$CERT_DIR/client-key.pem" \
     "$CLIENT_KEYSTORE" "poc-mysql-client"
 build_client_keystore "$CERT_DIR/impostor-cert.pem" "$CERT_DIR/impostor-key.pem" \
     "$IMPOSTOR_KEYSTORE" "poc-mysql-impostor"
+build_client_keystore "$CERT_DIR/client-misleading-san-cert.pem" "$CERT_DIR/client-misleading-san-key.pem" \
+    "$MISLEADING_SAN_KEYSTORE" "poc-mysql-client-misleading-san"
+build_client_keystore "$CERT_DIR/client-server-eku-cert.pem" "$CERT_DIR/client-server-eku-key.pem" \
+    "$SERVER_EKU_KEYSTORE" "poc-mysql-client-server-eku"
+build_client_keystore "$CERT_DIR/client-no-eku-cert.pem" "$CERT_DIR/client-no-eku-key.pem" \
+    "$NO_EKU_KEYSTORE" "poc-mysql-client-no-eku"
+build_client_keystore "$CERT_DIR/impostor-poc-san-cert.pem" "$CERT_DIR/impostor-poc-san-key.pem" \
+    "$IMPOSTOR_POC_SAN_KEYSTORE" "poc-mysql-impostor-poc-san"

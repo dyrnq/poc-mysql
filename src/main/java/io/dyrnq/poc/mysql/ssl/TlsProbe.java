@@ -170,7 +170,12 @@ public final class TlsProbe {
             if (message.contains("bad_certificate")
                     || message.contains("unknown_ca")
                     || message.contains("certificate_required")
-                    || message.contains("certificate_unknown")) {
+                    || message.contains("certificate_unknown")
+                    // "A certificate was recognized, but was not acceptable for the requested
+                    // purpose": the server verifies the client certificate against the
+                    // "ssl_client" purpose, so a certificate that may only authenticate a server
+                    // is refused here.
+                    || message.contains("unsupported_certificate")) {
                 return ProbeOutcome.FAILED_CLIENT_CERTIFICATE;
             }
         }
@@ -196,7 +201,7 @@ public final class TlsProbe {
         // account calls for, because the only thing that differs between the cases is the
         // certificate the driver offers.
         if (serverRequiresClientCertificate
-                && clientCertificate != ClientCertificate.TRUSTED
+                && !clientCertificate.subjectMatchesAccount()
                 && mentionsAccessDenied(causes)) {
             return ProbeOutcome.FAILED_CLIENT_CERTIFICATE;
         }

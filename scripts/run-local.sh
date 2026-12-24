@@ -44,5 +44,9 @@ echo
 java -jar target/poc-mysql.jar \
     --truststore=target/keystores/truststore.p12 \
     --client-keystore=target/keystores/client.p12 \
+    --client-misleading-san-keystore=target/keystores/client-misleading-san.p12 \
+    --client-server-eku-keystore=target/keystores/client-server-eku.p12 \
+    --client-no-eku-keystore=target/keystores/client-no-eku.p12 \
     --impostor-keystore=target/keystores/impostor.p12 \
+    --impostor-poc-san-keystore=target/keystores/impostor-poc-san.p12 \
     "$@"

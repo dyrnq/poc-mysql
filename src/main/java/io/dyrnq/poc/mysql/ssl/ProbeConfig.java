@@ -36,8 +36,16 @@ public final class ProbeConfig {
             Map.entry("POC_TRUSTSTORE_PASSWORD", "truststore.password"),
             Map.entry("POC_CLIENT_KEYSTORE_PATH", "client.keystore.path"),
             Map.entry("POC_CLIENT_KEYSTORE_PASSWORD", "client.keystore.password"),
+            Map.entry("POC_CLIENT_MISLEADING_SAN_KEYSTORE_PATH", "client-misleading-san.keystore.path"),
+            Map.entry("POC_CLIENT_MISLEADING_SAN_KEYSTORE_PASSWORD", "client-misleading-san.keystore.password"),
+            Map.entry("POC_CLIENT_SERVER_EKU_KEYSTORE_PATH", "client-server-eku.keystore.path"),
+            Map.entry("POC_CLIENT_SERVER_EKU_KEYSTORE_PASSWORD", "client-server-eku.keystore.password"),
+            Map.entry("POC_CLIENT_NO_EKU_KEYSTORE_PATH", "client-no-eku.keystore.path"),
+            Map.entry("POC_CLIENT_NO_EKU_KEYSTORE_PASSWORD", "client-no-eku.keystore.password"),
             Map.entry("POC_IMPOSTOR_KEYSTORE_PATH", "impostor.keystore.path"),
             Map.entry("POC_IMPOSTOR_KEYSTORE_PASSWORD", "impostor.keystore.password"),
+            Map.entry("POC_IMPOSTOR_POC_SAN_KEYSTORE_PATH", "impostor-poc-san.keystore.path"),
+            Map.entry("POC_IMPOSTOR_POC_SAN_KEYSTORE_PASSWORD", "impostor-poc-san.keystore.password"),
             Map.entry("POC_TLS_CA_HOST", "server.tls-ca.host"),
             Map.entry("POC_TLS_CA_PORT", "server.tls-ca.port"),
             Map.entry("POC_TLS_CA_ALIAS_HOST", "server.tls-ca-alias.host"),
@@ -125,7 +133,15 @@ public final class ProbeConfig {
 
         Map<ClientCertificate, KeyStoreSettings> clientKeyStores = new EnumMap<>(ClientCertificate.class);
         clientKeyStores.put(ClientCertificate.TRUSTED, keyStore(props, "client.keystore."));
+        clientKeyStores.put(ClientCertificate.TRUSTED_WITH_MISLEADING_SAN,
+                keyStore(props, "client-misleading-san.keystore."));
+        clientKeyStores.put(ClientCertificate.TRUSTED_WITH_SERVER_EKU,
+                keyStore(props, "client-server-eku.keystore."));
+        clientKeyStores.put(ClientCertificate.TRUSTED_WITHOUT_EKU,
+                keyStore(props, "client-no-eku.keystore."));
         clientKeyStores.put(ClientCertificate.IMPOSTOR, keyStore(props, "impostor.keystore."));
+        clientKeyStores.put(ClientCertificate.IMPOSTOR_WITH_ACCOUNT_SAN,
+                keyStore(props, "impostor-poc-san.keystore."));
 
         return new ProbeConfig(servers, keyStore(props, "truststore."), clientKeyStores);
     }

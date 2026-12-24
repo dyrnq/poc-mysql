@@ -79,6 +79,20 @@ class ClientCertificateClassificationTest {
     }
 
     @Test
+    @DisplayName("a certificate that is not usable for the purpose is recognised from the TLS alert")
+    void certificateNotUsableForThePurpose() {
+        // "A certificate was recognized, but was not acceptable for the requested purpose": the
+        // server verifies the client certificate against the "ssl_client" purpose, and a
+        // certificate that may only authenticate a server cannot serve that one.
+        SSLHandshakeException handshake = new SSLHandshakeException(
+                "Received fatal alert: unsupported_certificate");
+        CJCommunicationsException error = new CJCommunicationsException("Communications link failure", handshake);
+
+        assertEquals(ProbeOutcome.FAILED_CLIENT_CERTIFICATE,
+                TlsProbe.classifyFailure(error, ClientCertificate.TRUSTED_WITH_SERVER_EKU, true));
+    }
+
+    @Test
     @DisplayName("a certificate that does not chain to a CA is still a certificate failure")
     void untrustedClientCertificate() {
         // The chain does not validate against the CA the server was given, which is a trust

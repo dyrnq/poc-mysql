@@ -106,9 +106,22 @@ certificate. It offers two accounts, and the difference between them is the whol
 | `pocmtls` | `REQUIRE SUBJECT '/CN=pocmtls'` | a certificate whose subject is exactly this one |
 | `pocx509` | `REQUIRE X509` | any certificate signed by the CA |
 
-The client side of the matrix offers three states: no certificate at all, the certificate that
-was issued for the account, and an *impostor* certificate - signed by the very same CA, but with
-the subject `CN=impostor`. Two accounts × five modes × three certificates gives 30 cases.
+The client side of the matrix offers seven states: no certificate at all, and six certificates
+that differ from the one issued for the account in exactly one way. Two accounts × five modes ×
+seven certificates gives 70 cases.
+
+| Client certificate | What differs from the plain one |
+|---|---|
+| none | nothing is offered |
+| matching CN | - (the plain one) |
+| matching CN, SAN names impostor | `subjectAltName = DNS:impostor, IP:127.0.0.1` |
+| matching CN, server-only EKU | `extendedKeyUsage = serverAuth` |
+| matching CN, no EKU | the `extendedKeyUsage` extension is absent |
+| mismatched CN | the subject is `CN=impostor` |
+| mismatched CN, SAN names pocmtls | the subject is `CN=impostor` and `subjectAltName = DNS:pocmtls, IP:127.0.0.1` |
+
+Every one of them is signed by the same CA, so the chain always validates. What the matrix
+varies is only what the certificate *says*.
 
 Against the account that binds the subject (`pocmtls`):
 
@@ -116,7 +129,11 @@ Against the account that binds the subject (`pocmtls`):
 |---|---|---|
 | none | **rejected: client certificate** | **rejected: client certificate** |
 | matching CN | **rejected: client certificate** | encrypted, authenticated |
+| matching CN, SAN names impostor | **rejected: client certificate** | encrypted, authenticated |
+| matching CN, server-only EKU | **rejected: client certificate** | **rejected: client certificate** |
+| matching CN, no EKU | **rejected: client certificate** | encrypted, authenticated |
 | mismatched CN | **rejected: client certificate** | **rejected: client certificate** |
+| mismatched CN, SAN names pocmtls | **rejected: client certificate** | **rejected: client certificate** |
 
 Against the account that only asks for a certificate (`pocx509`):
 
@@ -124,9 +141,13 @@ Against the account that only asks for a certificate (`pocx509`):
 |---|---|---|
 | none | **rejected: client certificate** | **rejected: client certificate** |
 | matching CN | **rejected: client certificate** | encrypted, authenticated |
+| matching CN, SAN names impostor | **rejected: client certificate** | encrypted, authenticated |
+| matching CN, server-only EKU | **rejected: client certificate** | **rejected: client certificate** |
+| matching CN, no EKU | **rejected: client certificate** | encrypted, authenticated |
 | mismatched CN | **rejected: client certificate** | encrypted, authenticated |
+| mismatched CN, SAN names pocmtls | **rejected: client certificate** | encrypted, authenticated |
 
-Four findings are worth spelling out:
+Six findings are worth spelling out:
 
 - **A client certificate cannot travel over a plaintext connection.** It only exists inside the
   TLS handshake, so `DISABLED` can never satisfy an account that demands one - the driver has
@@ -153,6 +174,43 @@ Four findings are worth spelling out:
 - **The mode still decides how much the client trusts the server.** Presenting a client
   certificate does not make the client any more trusting: against a server whose certificate does
   not chain to the CA, `VERIFY_CA` and `VERIFY_IDENTITY` still refuse the connection.
+- **The server never reads the subject alternative name of the client certificate.** Two
+  certificates show this from both sides. One that carries the account's own subject but names
+  somebody else in its alternative name is let in, and one that belongs to somebody else but
+  carries the account's alternative name is refused. The identity comes from the subject and from
+  nothing else, so an alternative name cannot buy a client an account it does not have.
+
+  The source agrees: `vio/viosslfactories.cc` builds the server's SSL object through
+  `new_VioSSLAcceptorFd`, which passes `server_host = nullptr`. The calls that would make the
+  server compare the alternative name - `X509_VERIFY_PARAM_set1_host()` and
+  `X509_VERIFY_PARAM_set1_ip_asc()` - are guarded by `assert(is_client)` in the server's own
+  code path, so they are never reached.
+- **The server does enforce the extended key usage.** A certificate whose only extended key usage
+  is `serverAuth` is turned away during the handshake, with the TLS alert
+  `unsupported_certificate` - "a certificate was recognized, but was not acceptable for the
+  requested purpose". The reason is not in MySQL but in OpenSSL, which sets the purpose of the
+  verification itself, according to the role the SSL object plays:
+
+  ```c
+  /* ssl/ssl_cert.c, in ssl_verify_cert_chain() */
+  X509_STORE_CTX_set_default(ctx, s->server ? "ssl_client" : "ssl_server");
+  ```
+
+  A server that verifies a client therefore requires the `clientAuth` purpose, and a certificate
+  that says it may only authenticate a server cannot serve it. The certificate with *no* extended
+  key usage at all is let in, which is the control that shows the refusal is about that extension
+  and about nothing else.
+
+  Two things follow from the role being automatic. The refusal happens during the handshake, so it
+  happens before the account is consulted - which is why even the account that accepts any
+  certificate the CA signed turns this one away. And the same rule runs the other way: a client
+  verifying a server requires the `serverAuth` purpose.
+
+  This is worth stating against the expectation the source alone suggests. Reading
+  `viosslfactories.cc` gives no sign of the purpose ever being set, and MySQL calls neither
+  `SSL_CTX_set_purpose()` nor `SSL_set_purpose()`, so the natural conclusion is that the extended
+  key usage is not enforced. The measurement says otherwise: it is enforced, by OpenSSL, and the
+  matrix is what turned that assumption into a red test.
 
 ---
 
@@ -169,14 +227,14 @@ client key stores, runs the matrix (the 51 cases that do not involve a client ce
 tears the servers down again. It prints one line per case and exits non-zero if anything did not
 behave as documented.
 
-The other 30 cases - the ones that present a client certificate - are a separate run, because
+The other 70 cases - the ones that present a client certificate - are a separate run, because
 they only make sense against the `mtls` fixture and their expectations are derived differently:
 
 ```bash
 ./scripts/run-local.sh --client-certs-only
 ```
 
-Between them the two runs are the 81 cases the pipeline covers.
+Between them the two runs are the 121 cases the pipeline covers.
 
 To narrow it down:
 
@@ -201,14 +259,18 @@ docker compose exec tls-ca mysql -upoc -ppocpass pocdb -e "SHOW SESSION STATUS L
 Connector/J loads key stores through `java.security.KeyStore`, so a raw PEM file is **not**
 accepted: `trustCertificateKeyStoreUrl` and `clientCertificateKeyStoreUrl` have to point at a JKS
 or PKCS12 file. [`scripts/prepare-keystores.sh`](scripts/prepare-keystores.sh) does the
-conversion with `keytool`, which is why a PEM CA is not enough on its own. It builds three
+conversion with `keytool`, which is why a PEM CA is not enough on its own. It builds seven
 stores under `target/keystores/`:
 
 | Store | Contents |
 |---|---|
 | `truststore.p12` | the CA, so the driver can validate the server certificate |
 | `client.p12` | the client certificate and its key, for mutual TLS |
+| `client-misleading-san.p12` | the account's own CN, with a `subjectAltName` that names somebody else |
+| `client-server-eku.p12` | the account's own CN, with an `extendedKeyUsage` of `serverAuth` only |
+| `client-no-eku.p12` | the account's own CN, with no `extendedKeyUsage` at all |
 | `impostor.p12` | the same, with a certificate whose CN does not match the account |
+| `impostor-poc-san.p12` | somebody else's CN, with the `subjectAltName` of the account |
 
 ### The certificates
 
@@ -292,6 +354,6 @@ as the specification. The probe then checks the running driver against that deri
   Over a plaintext channel that means fetching the server's RSA public key without encryption, so
   do not carry this setting over to production.
 - **Connector/J 8.4.0 is the default driver.** The newer line keeps the same `sslMode` semantics
-  and still accepts the deprecated properties. The whole matrix - all 81 cases - was run against
+  and still accepts the deprecated properties. The whole matrix - all 121 cases - was run against
   26.10.0 as well, and every case behaved identically; build with
   `-Dmysql.connector.version=26.10.0` to run it against that driver.
