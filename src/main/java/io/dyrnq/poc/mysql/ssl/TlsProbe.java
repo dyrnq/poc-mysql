@@ -31,15 +31,10 @@ public final class TlsProbe {
     /** Runs a {@link ProbeCase} and returns the observed result. */
     public ProbeResult run(ProbeCase testCase) {
         ServerEndpoint endpoint = testCase.endpoint();
-        String query;
-        if (testCase.isLegacy()) {
-            query = testCase.legacy().toConnectionProperties().entrySet().stream()
-                    .map(e -> e.getKey() + "=" + e.getValue())
-                    .reduce((a, b) -> a + "&" + b)
-                    .orElse("");
-        } else {
-            query = "sslMode=" + testCase.mode().name();
-        }
+        String query = testCase.connectionProperties().entrySet().stream()
+                .map(e -> e.getKey() + "=" + e.getValue())
+                .reduce((a, b) -> a + "&" + b)
+                .orElse("");
 
         long start = System.nanoTime();
         Properties properties = new Properties();

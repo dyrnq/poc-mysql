@@ -46,8 +46,36 @@ documented translation, and the pipeline checks that the driver really performs 
 | `useSSL=true, verifyServerCertificate=true` | `VERIFY_CA` |
 | *(none)* | `PREFERRED` (the default) |
 
-There is no legacy equivalent for `VERIFY_IDENTITY`. The legacy properties are ignored whenever
-`sslMode` is set explicitly.
+There is no legacy equivalent for `VERIFY_IDENTITY`.
+
+### Which one wins
+
+The documentation says the deprecated properties "are ignored if `sslMode` is set explicitly".
+That sentence used to stand here with nothing behind it: the matrix drove the driver through one
+set of properties or the other, never both, so the rule was not measurable. It is now 100 cases
+of its own - every mode sent together with every deprecated combination, with the expectation that
+the outcome is the one the mode alone produces.
+
+Each mode is sent with all four deprecated combinations. One case per mode is shown below - the
+one where the two would have given the most different answer:
+
+| `sslMode` | deprecated properties sent alongside | what they would have said | what actually happened |
+|---|---|---|---|
+| `DISABLED` | `useSSL=true, verifyServerCertificate=true` | `VERIFY_CA` - encrypted and verified | **plaintext** |
+| `PREFERRED` | `useSSL=true, requireSSL=true` | `REQUIRED` - fail without TLS | **plaintext** against `notls` |
+| `REQUIRED` | `useSSL=true, verifyServerCertificate=true` | `VERIFY_CA` - refuse an untrusted server | **encrypted** against `selfsigned` |
+| `VERIFY_CA` | `useSSL=false` | `DISABLED` - plaintext | **encrypted and verified** |
+| `VERIFY_IDENTITY` | `useSSL=true, requireSSL=false` | `PREFERRED` - no host check | **rejected** against `tls-ca-alias` |
+
+The rule holds, and it holds the way the documentation describes it: `sslMode` does not merely
+*override* the deprecated properties, it stops them from being read for the mode at all.
+`com.mysql.cj.conf.DefaultPropertySet.initializeProperties()` asks whether `sslMode` was
+explicitly set and jumps past the whole translation block when it was - the deprecated properties
+are only consulted when `sslMode` is absent. Setting both is therefore not a conflict the driver
+complains about; it is a silent no-op, which is worth knowing before you rely on it.
+
+The matrix was checked against the opposite rule to make sure it can fail: with the deprecated
+properties given precedence instead, 47 of the 100 cases fail.
 
 ---
 
@@ -234,7 +262,13 @@ they only make sense against the `mtls` fixture and their expectations are deriv
 ./scripts/run-local.sh --client-certs-only
 ```
 
-Between them the two runs are the 121 cases the pipeline covers.
+And the 100 cases that send the deprecated properties alongside an explicit `sslMode` are a third:
+
+```bash
+./scripts/run-local.sh --precedence-only
+```
+
+Between them the three runs are the 221 cases the pipeline covers.
 
 To narrow it down:
 
@@ -244,6 +278,7 @@ To narrow it down:
 ./scripts/run-local.sh --no-legacy               # skip the deprecated properties
 ./scripts/run-local.sh --legacy-only             # only the deprecated properties
 ./scripts/run-local.sh --client-certs-only       # only the mutual TLS cases
+./scripts/run-local.sh --precedence-only         # only the deprecated-vs-sslMode cases
 ./scripts/run-local.sh --markdown=report.md      # write a Markdown report
 ```
 
@@ -285,7 +320,7 @@ that depend on it, because that would silently invalidate the running fixtures.
 
 ## The pipeline
 
-[`.github/workflows/mysql-sslmode.yml`](.github/workflows/mysql-sslmode.yml) runs eight
+[`.github/workflows/mysql-sslmode.yml`](.github/workflows/mysql-sslmode.yml) runs nine
 independent checks, each a separate job with its own result:
 
 | Job | Verifies |
@@ -298,6 +333,7 @@ independent checks, each a separate job with its own result:
 | `sslMode VERIFY_IDENTITY` | `VERIFY_IDENTITY` against every server |
 | `deprecated properties` | that each legacy combination behaves like its documented equivalent |
 | `client certificates` | the mutual TLS matrix: every mode against every client certificate |
+| `sslMode precedence` | that the deprecated properties change nothing when `sslMode` is set |
 
 `fail-fast` is off so that one broken expectation does not hide the others. Each job writes a
 Markdown table into the run summary, and dumps the server logs if it fails.
@@ -354,6 +390,6 @@ as the specification. The probe then checks the running driver against that deri
   Over a plaintext channel that means fetching the server's RSA public key without encryption, so
   do not carry this setting over to production.
 - **Connector/J 8.4.0 is the default driver.** The newer line keeps the same `sslMode` semantics
-  and still accepts the deprecated properties. The whole matrix - all 121 cases - was run against
+  and still accepts the deprecated properties. The whole matrix - all 221 cases - was run against
   26.10.0 as well, and every case behaved identically; build with
   `-Dmysql.connector.version=26.10.0` to run it against that driver.

@@ -72,6 +72,34 @@ public final class ProbeMatrix {
     }
 
     /**
+     * The expectations for the cases that send the deprecated properties alongside an explicit
+     * {@code sslMode}.
+     *
+     * <p>The documentation is explicit: "the legacy properties are ignored if {@code sslMode} is
+     * set explicitly". The expectation is therefore the one the mode alone produces - the same
+     * derivation, with the deprecated properties added as a shadow that must not change anything.
+     * A driver that let the deprecated properties win would show up here as a failure against a
+     * server where the two disagree.
+     */
+    public static List<ProbeExpectation> forPrecedence(ProbeConfig config) {
+        List<ProbeExpectation> expectations = new ArrayList<>();
+        for (ServerProfile profile : config.servers()) {
+            if (profile.requiresClientCertificate()) {
+                // What decides the outcome against this server is the client certificate, not
+                // the way the client is configured, so it belongs to the other matrix.
+                continue;
+            }
+            for (SslMode mode : SslMode.values()) {
+                for (LegacySslProperties legacy : LegacySslProperties.DOCUMENTED_COMBINATIONS) {
+                    ProbeCase testCase = ProbeCase.ofPrecedence(profile.endpoint(), mode, legacy);
+                    expectations.add(expectationFor(profile, mode, testCase));
+                }
+            }
+        }
+        return expectations;
+    }
+
+    /**
      * The expectations for the servers whose account demands a client certificate.
      *
      * <p>This is the half of TLS that {@code sslMode} does not describe. The mode still decides

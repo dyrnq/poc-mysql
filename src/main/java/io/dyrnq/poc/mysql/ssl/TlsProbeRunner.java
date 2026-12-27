@@ -194,6 +194,18 @@ public final class TlsProbeRunner {
             }
         }
 
+        if (options.precedenceCases) {
+            for (ProbeExpectation expectation : ProbeMatrix.forPrecedence(config)) {
+                if (!options.modes.isEmpty()
+                        && !options.modes.contains(expectation.testCase().mode().name())) {
+                    continue;
+                }
+                if (serverFilter.isEmpty() || serverFilter.contains(expectation.testCase().endpoint().name())) {
+                    expectations.add(expectation);
+                }
+            }
+        }
+
         return expectations;
     }
 
@@ -254,6 +266,7 @@ public final class TlsProbeRunner {
         boolean sslModeCases = true;
         boolean includeLegacy = true;
         boolean clientCertificateCases;
+        boolean precedenceCases;
         boolean list;
         String host;
         Integer port;
@@ -298,6 +311,12 @@ public final class TlsProbeRunner {
                         options.sslModeCases = false;
                         options.includeLegacy = false;
                         options.clientCertificateCases = true;
+                    }
+                    case "precedence-only" -> {
+                        options.sslModeCases = false;
+                        options.includeLegacy = false;
+                        options.clientCertificateCases = false;
+                        options.precedenceCases = true;
                     }
                     case "list" -> options.list = true;
                     case "host" -> options.host = value;
@@ -352,6 +371,8 @@ public final class TlsProbeRunner {
                       --no-legacy            Skip the deprecated useSSL/requireSSL cases
                       --client-certs-only    Only run the mutual TLS cases, against the server
                                               whose account demands a client certificate
+                      --precedence-only      Only run the cases that send the deprecated
+                                              properties alongside an explicit sslMode
                       --host=<host>          Override the host of every server
                       --port=<port>          Override the port of every server
                       --user=<user>          Override the database user

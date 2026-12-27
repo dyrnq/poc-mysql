@@ -74,6 +74,8 @@ jobs:
             args: --legacy-only
           - name: client certificates
             args: --client-certs-only
+          - name: sslMode precedence
+            args: --precedence-only
 
     steps:
       - uses: actions/checkout@v7
