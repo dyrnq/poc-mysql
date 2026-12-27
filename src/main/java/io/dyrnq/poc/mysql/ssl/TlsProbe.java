@@ -71,12 +71,10 @@ public final class TlsProbe {
             // rather than a SQLException, so both have to be caught for the failure to be
             // classified rather than escaping as an unhandled error.
             ServerProfile profile = config.server(endpoint.name());
-            boolean serverRequiresClientCertificate = profile != null
-                    && profile.requiresClientCertificate();
             ClientCertificate presented = effectiveClientCertificate(testCase);
             return new ProbeResult(endpoint.name(), endpoint.host(), endpoint.port(),
                     testCase.variant(), testCase.mode(),
-                    classifyFailure(e, presented, serverRequiresClientCertificate),
+                    classifyFailure(e, presented, profile),
                     null, null, rootMessage(e), elapsedMillis(start));
         }
     }
@@ -121,7 +119,7 @@ public final class TlsProbe {
      * distinction that makes this PoC worthwhile.
      */
     static ProbeOutcome classifyFailure(Throwable error) {
-        return classifyFailure(error, ClientCertificate.NONE, false);
+        return classifyFailure(error, ClientCertificate.NONE, null);
     }
 
     /**
@@ -129,12 +127,15 @@ public final class TlsProbe {
      *
      * @param error                         the failure to classify
      * @param clientCertificate             the client certificate the driver was asked to present
-     * @param serverRequiresClientCertificate whether the account demands one
+     * @param profile                       what the account demands, or {@code null} when it is
+     *                                     not known
      */
     static ProbeOutcome classifyFailure(Throwable error,
                                         ClientCertificate clientCertificate,
-                                        boolean serverRequiresClientCertificate) {
+                                        ServerProfile profile) {
         List<Throwable> causes = causeChain(error);
+        boolean serverRequiresClientCertificate = profile != null && profile.requiresClientCertificate();
+        boolean accountRequiresTls = profile != null && profile.accountRequiresTls();
 
         for (Throwable cause : causes) {
             String message = lowerCaseMessage(cause);
@@ -189,6 +190,14 @@ public final class TlsProbe {
                     || message.contains("insecure transport are prohibited")) {
                 return ProbeOutcome.FAILED_TLS;
             }
+        }
+
+        // The handshake was fine and the server refused the account. On an account that demands an
+        // encrypted connection that means the connection was not encrypted, and the server says
+        // so with an ordinary "access denied" - the same message a wrong password produces,
+        // because the account is checked after the password.
+        if (accountRequiresTls && mentionsAccessDenied(causes)) {
+            return ProbeOutcome.FAILED_ACCOUNT_REQUIRES_TLS;
         }
 
         // The handshake was fine and the server refused the account. On an account that demands a

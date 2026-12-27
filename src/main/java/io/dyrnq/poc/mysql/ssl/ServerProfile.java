@@ -11,6 +11,9 @@ package io.dyrnq.poc.mysql.ssl;
  * @param hostnameMatches  whether the server certificate covers the host that is dialled
  * @param serverForcesTls  whether the server rejects unencrypted connections
  *                         ({@code require_secure_transport=ON})
+ * @param accountRequiresTls whether the account being authenticated demands an encrypted
+ *                         connection of its own ({@code REQUIRE SSL}), independently of what the
+ *                         server as a whole allows
  * @param requiresClientCertificate whether the account being authenticated demands a client
  *                         certificate ({@code REQUIRE X509})
  * @param requiresClientCertificateSubject whether the account also binds the certificate to
@@ -23,6 +26,7 @@ public record ServerProfile(String name,
                             boolean certTrusted,
                             boolean hostnameMatches,
                             boolean serverForcesTls,
+                            boolean accountRequiresTls,
                             boolean requiresClientCertificate,
                             boolean requiresClientCertificateSubject) {
 }

@@ -18,13 +18,25 @@ import org.junit.jupiter.api.Test;
  */
 class ClientCertificateClassificationTest {
 
+    /** A server whose account demands a client certificate. */
+    private static ServerProfile demandsACertificate() {
+        ServerEndpoint endpoint = new ServerEndpoint("mtls", "127.0.0.1", 13311, "pocmtls", "pocpass", "pocdb");
+        return new ServerProfile("mtls", endpoint, true, true, true, false, false, true, true);
+    }
+
+    /** A server whose account makes no demand beyond the credentials. */
+    private static ServerProfile ordinaryAccount() {
+        ServerEndpoint endpoint = new ServerEndpoint("tls-ca", "127.0.0.1", 13307, "poc", "pocpass", "pocdb");
+        return new ServerProfile("tls-ca", endpoint, true, true, true, false, false, false, false);
+    }
+
     @Test
     @DisplayName("the server refusing the account is a client certificate failure when the account wants one")
     void accessDeniedOnAnAccountThatDemandsACertificate() {
         CJException error = new CJException("Access denied for user 'pocmtls'@'172.19.0.1' (using password: YES)");
 
         assertEquals(ProbeOutcome.FAILED_CLIENT_CERTIFICATE,
-                TlsProbe.classifyFailure(error, ClientCertificate.NONE, true));
+                TlsProbe.classifyFailure(error, ClientCertificate.NONE, demandsACertificate()));
     }
 
     @Test
@@ -33,7 +45,7 @@ class ClientCertificateClassificationTest {
         CJException error = new CJException("Access denied for user 'poc'@'172.19.0.1' (using password: YES)");
 
         assertEquals(ProbeOutcome.FAILED_OTHER,
-                TlsProbe.classifyFailure(error, ClientCertificate.NONE, false));
+                TlsProbe.classifyFailure(error, ClientCertificate.NONE, ordinaryAccount()));
     }
 
     @Test
@@ -45,7 +57,7 @@ class ClientCertificateClassificationTest {
         CJException error = new CJException("Access denied for user 'pocmtls'@'172.19.0.1' (using password: YES)");
 
         assertEquals(ProbeOutcome.FAILED_OTHER,
-                TlsProbe.classifyFailure(error, ClientCertificate.TRUSTED, true));
+                TlsProbe.classifyFailure(error, ClientCertificate.TRUSTED, demandsACertificate()));
     }
 
     @Test
@@ -55,7 +67,7 @@ class ClientCertificateClassificationTest {
         CJCommunicationsException error = new CJCommunicationsException("Communications link failure", handshake);
 
         assertEquals(ProbeOutcome.FAILED_CLIENT_CERTIFICATE,
-                TlsProbe.classifyFailure(error, ClientCertificate.TRUSTED, true));
+                TlsProbe.classifyFailure(error, ClientCertificate.TRUSTED, demandsACertificate()));
     }
 
     @Test
@@ -65,7 +77,7 @@ class ClientCertificateClassificationTest {
         CJCommunicationsException error = new CJCommunicationsException("Communications link failure", handshake);
 
         assertEquals(ProbeOutcome.FAILED_CLIENT_CERTIFICATE,
-                TlsProbe.classifyFailure(error, ClientCertificate.TRUSTED, true));
+                TlsProbe.classifyFailure(error, ClientCertificate.TRUSTED, demandsACertificate()));
     }
 
     @Test
@@ -75,7 +87,7 @@ class ClientCertificateClassificationTest {
         CJCommunicationsException error = new CJCommunicationsException("Communications link failure", handshake);
 
         assertEquals(ProbeOutcome.FAILED_CLIENT_CERTIFICATE,
-                TlsProbe.classifyFailure(error, ClientCertificate.NONE, true));
+                TlsProbe.classifyFailure(error, ClientCertificate.NONE, demandsACertificate()));
     }
 
     @Test
@@ -89,7 +101,7 @@ class ClientCertificateClassificationTest {
         CJCommunicationsException error = new CJCommunicationsException("Communications link failure", handshake);
 
         assertEquals(ProbeOutcome.FAILED_CLIENT_CERTIFICATE,
-                TlsProbe.classifyFailure(error, ClientCertificate.TRUSTED_WITH_SERVER_EKU, true));
+                TlsProbe.classifyFailure(error, ClientCertificate.TRUSTED_WITH_SERVER_EKU, demandsACertificate()));
     }
 
     @Test
@@ -102,7 +114,7 @@ class ClientCertificateClassificationTest {
         CJCommunicationsException error = new CJCommunicationsException("Communications link failure", handshake);
 
         assertEquals(ProbeOutcome.FAILED_CERTIFICATE,
-                TlsProbe.classifyFailure(error, ClientCertificate.TRUSTED, true));
+                TlsProbe.classifyFailure(error, ClientCertificate.TRUSTED, demandsACertificate()));
     }
 
     @Test

@@ -22,7 +22,8 @@ public final class ProbeConfig {
 
     /** The servers the probe knows about, in the order they should be probed. */
     private static final List<String> SERVER_NAMES = List.of(
-            "tls-ca", "tls-ca-alias", "selfsigned", "notls", "require-tls", "mtls", "mtls-any");
+            "tls-ca", "tls-ca-alias", "selfsigned", "notls", "require-tls",
+            "account-ssl", "account-ssl-notls", "mtls", "mtls-any");
 
     /**
      * Environment variable overrides. The mapping is explicit because property names contain both
@@ -127,6 +128,7 @@ public final class ProbeConfig {
                     Boolean.parseBoolean(props.getProperty(prefix + "trusted", "true")),
                     Boolean.parseBoolean(props.getProperty(prefix + "hostname", "true")),
                     Boolean.parseBoolean(props.getProperty(prefix + "forcesTls", "false")),
+                    Boolean.parseBoolean(props.getProperty(prefix + "accountRequiresTls", "false")),
                     Boolean.parseBoolean(props.getProperty(prefix + "requiresClientCertificate", "false")),
                     Boolean.parseBoolean(props.getProperty(prefix + "requiresClientCertificateSubject", "false"))));
         }
@@ -200,7 +202,8 @@ public final class ProbeConfig {
                     endpoint.database());
             overridden.put(profile.name(), new ServerProfile(profile.name(), moved,
                     profile.tlsSupported(), profile.certTrusted(), profile.hostnameMatches(),
-                    profile.serverForcesTls(), profile.requiresClientCertificate(),
+                    profile.serverForcesTls(), profile.accountRequiresTls(),
+                    profile.requiresClientCertificate(),
                     profile.requiresClientCertificateSubject()));
         }
         return new ProbeConfig(overridden, truststore, clientKeyStores);
@@ -220,7 +223,8 @@ public final class ProbeConfig {
                     database != null ? database : endpoint.database());
             updated.put(profile.name(), new ServerProfile(profile.name(), withCredentials,
                     profile.tlsSupported(), profile.certTrusted(), profile.hostnameMatches(),
-                    profile.serverForcesTls(), profile.requiresClientCertificate(),
+                    profile.serverForcesTls(), profile.accountRequiresTls(),
+                    profile.requiresClientCertificate(),
                     profile.requiresClientCertificateSubject()));
         }
         return new ProbeConfig(updated, truststore, clientKeyStores);

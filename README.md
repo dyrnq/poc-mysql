@@ -52,7 +52,7 @@ There is no legacy equivalent for `VERIFY_IDENTITY`.
 
 The documentation says the deprecated properties "are ignored if `sslMode` is set explicitly".
 That sentence used to stand here with nothing behind it: the matrix drove the driver through one
-set of properties or the other, never both, so the rule was not measurable. It is now 100 cases
+set of properties or the other, never both, so the rule was not measurable. It is now 140 cases
 of its own - every mode sent together with every deprecated combination, with the expectation that
 the outcome is the one the mode alone produces.
 
@@ -75,7 +75,7 @@ are only consulted when `sslMode` is absent. Setting both is therefore not a con
 complains about; it is a silent no-op, which is worth knowing before you rely on it.
 
 The matrix was checked against the opposite rule to make sure it can fail: with the deprecated
-properties given precedence instead, 47 of the 100 cases fail.
+properties given precedence instead, 64 of the 140 cases fail.
 
 ---
 
@@ -92,7 +92,11 @@ column isolates one rule:
 | `notls` | **no** | - | - | no |
 | `require-tls` | yes | signed by the test CA | matches | **yes** |
 
-Running the whole matrix produces this, all 51 cases of this matrix passing:
+Two more servers carry an account that demands an encrypted connection of its own. That is a
+rule of the account rather than of the server, and it has its own
+[section](#the-account-can-demand-tls-too) below.
+
+Running the whole matrix produces this, all 71 cases of this run passing:
 
 | Server | `DISABLED` | `PREFERRED` | `REQUIRED` | `VERIFY_CA` | `VERIFY_IDENTITY` |
 |---|---|---|---|---|---|
@@ -101,6 +105,8 @@ Running the whole matrix produces this, all 51 cases of this matrix passing:
 | `selfsigned` | plaintext | encrypted | encrypted | **rejected: certificate** | **rejected: certificate** |
 | `notls` | plaintext | plaintext | **rejected: no TLS** | **rejected: no TLS** | **rejected: no TLS** |
 | `require-tls` | **rejected: insecure transport** | encrypted | encrypted | encrypted | encrypted |
+| `account-ssl` | **rejected: account demands TLS** | encrypted | encrypted | encrypted | encrypted |
+| `account-ssl-notls` | **rejected: account demands TLS** | **rejected: account demands TLS** | **rejected: no TLS** | **rejected: no TLS** | **rejected: no TLS** |
 
 Three findings are worth spelling out:
 
@@ -113,9 +119,81 @@ Three findings are worth spelling out:
 - **The client mode does not have the last word.** `require-tls` refuses plaintext connections on
   its own, so `DISABLED` fails there even though the driver was happy to send the password in
   clear. Conversely `notls` accepts the `PREFERRED` fallback in plaintext without complaining.
+  And an account can have the last word of all - see below.
 
 Encryption is never taken on the client's word for it. After connecting, the probe asks the server
 itself - `SHOW SESSION STATUS LIKE 'Ssl_cipher'` - whether the session is running over TLS.
+
+---
+
+## The account can demand TLS too
+
+`sslMode` describes what the **client** does. It says nothing about what the **account** accepts,
+and the two are independent: a server can be perfectly happy with an unencrypted connection and
+still refuse it for one particular account.
+
+MySQL has two ways of saying "this connection has to be encrypted", and they are easy to confuse:
+
+| | `require_secure_transport=ON` | `REQUIRE SSL` on the account |
+|---|---|---|
+| who decides | the server, for everybody | the account, for itself |
+| when | before the password is sent | after the password has been verified |
+| what the client sees | `Connections using insecure transport are prohibited while --require_secure_transport=ON.` | `Access denied for user 'pocssl'@'172.21.0.1' (using password: YES)` |
+
+The second row is the one that costs time to diagnose. The account is checked after the
+password, so the refusal arrives as an ordinary "access denied" - the very same message a wrong
+password produces, and the same message an account with a missing grant produces. Nothing in the
+message says that TLS was the problem at all.
+
+The fixtures carry an account `pocssl`, created with `REQUIRE SSL`, on two servers:
+`account-ssl` is the ordinary TLS server and `account-ssl-notls` is the one with TLS switched
+off. The `poc` account on those very servers accepts the same plaintext connection with the same
+password, which is what makes the refusal attributable to the account and to nothing else.
+
+The matrix says:
+
+| Server | `DISABLED` | `PREFERRED` | `REQUIRED` | `VERIFY_CA` | `VERIFY_IDENTITY` |
+|---|---|---|---|---|---|
+| `account-ssl` | **rejected: account demands TLS** | encrypted | encrypted | encrypted | encrypted |
+| `account-ssl-notls` | **rejected: account demands TLS** | **rejected: account demands TLS** | **rejected: no TLS** | **rejected: no TLS** | **rejected: no TLS** |
+
+Four findings are worth spelling out:
+
+- **The account refuses what the client was happy to send.** `DISABLED` against `account-ssl`
+  produces a perfectly good plaintext connection - and the account turns it away. The driver
+  never gets a say in it, because the refusal happens on the server after the handshake.
+- **`PREFERRED` is not safe against an account that demands TLS.** The mode says "encrypt if you
+  can", and against a server without TLS the client falls back to plaintext on its own. The
+  account then refuses the connection it got. `PREFERRED` does not mean "the server will sort it
+  out".
+- **The account does not change what the client does.** Against `account-ssl-notls`, `REQUIRED`
+  and the verifying modes still fail with "SSL Connection required, but not provided by server" -
+  the client gives up during the handshake, and the account is never consulted at all. The
+  account only gets the last word when the client got as far as connecting.
+- **The account check comes after the password.** The server verifies the password first and only
+  then looks at what the account demands, so the password has already crossed the wire when the
+  connection is refused. `acl_check_ssl()` in `sql/auth/sql_authentication.cc` is the function
+  that does it, and the comment above its call site says why it is there:
+
+  ```c
+  /*
+    OK. Let's check the SSL. Historically it was checked after the
+    password, as an additional layer, not instead of the password (in
+    which case it would've been a plugin too).
+  */
+  if (acl_check_ssl(thd, acl_user)) {
+  ```
+
+  The check itself is one line - `REQUIRE SSL` is `SSL_TYPE_ANY`, and any TLS at all is enough:
+
+  ```c
+  case SSL_TYPE_ANY:  /* Any kind of SSL is ok */
+    return vio_type(vio) != VIO_TYPE_SSL;
+  ```
+
+The matrix was checked against the opposite rule to make sure it can fail: with the account rule
+left out of the derivation, 18 of the 281 cases fail - six in the mode and deprecated matrices,
+twelve in the precedence matrix.
 
 ---
 
@@ -251,7 +329,7 @@ Requirements: Docker, a JDK 21 and Maven.
 ```
 
 The script generates the certificates, builds the fixture images, starts the servers, builds the
-client key stores, runs the matrix (the 51 cases that do not involve a client certificate) and
+client key stores, runs the matrix (the 71 cases that do not involve a client certificate) and
 tears the servers down again. It prints one line per case and exits non-zero if anything did not
 behave as documented.
 
@@ -262,13 +340,13 @@ they only make sense against the `mtls` fixture and their expectations are deriv
 ./scripts/run-local.sh --client-certs-only
 ```
 
-And the 100 cases that send the deprecated properties alongside an explicit `sslMode` are a third:
+And the 140 cases that send the deprecated properties alongside an explicit `sslMode` are a third:
 
 ```bash
 ./scripts/run-local.sh --precedence-only
 ```
 
-Between them the three runs are the 221 cases the pipeline covers.
+Between them the three runs are the 281 cases the pipeline covers.
 
 To narrow it down:
 
@@ -358,6 +436,7 @@ src/main/java/io/dyrnq/poc/mysql/ssl/
   TlsProbeRunner.java          the command line entry point
 docker/mysql-*/Dockerfile      the three fixture images
 docker/mysql-mtls/init.sql     the two accounts that demand a client certificate
+docker/accounts/init.sql       the account that demands an encrypted connection
 docker-compose.yml             the fixture servers
 scripts/                       certificate, key store and local run scripts
 ```
@@ -390,6 +469,6 @@ as the specification. The probe then checks the running driver against that deri
   Over a plaintext channel that means fetching the server's RSA public key without encryption, so
   do not carry this setting over to production.
 - **Connector/J 8.4.0 is the default driver.** The newer line keeps the same `sslMode` semantics
-  and still accepts the deprecated properties. The whole matrix - all 221 cases - was run against
+  and still accepts the deprecated properties. The whole matrix - all 281 cases - was run against
   26.10.0 as well, and every case behaved identically; build with
   `-Dmysql.connector.version=26.10.0` to run it against that driver.

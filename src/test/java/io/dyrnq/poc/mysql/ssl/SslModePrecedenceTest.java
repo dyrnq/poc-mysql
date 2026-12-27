@@ -46,7 +46,7 @@ class SslModePrecedenceTest {
         throw new AssertionError("no expectation for " + mode + " + " + legacy.describe());
     }
 
-    /** A configuration that mirrors the shipped one: five ordinary servers and two mutual TLS. */
+    /** A configuration that mirrors the shipped one: seven ordinary servers and two mutual TLS. */
     private static ProbeConfig config() {
         Properties props = new Properties();
         props.setProperty("server.tls-ca.tls", "true");
@@ -54,6 +54,12 @@ class SslModePrecedenceTest {
         props.setProperty("server.selfsigned.tls", "true");
         props.setProperty("server.selfsigned.trusted", "false");
         props.setProperty("server.notls.tls", "false");
+        props.setProperty("server.account-ssl.tls", "true");
+        props.setProperty("server.account-ssl.trusted", "true");
+        props.setProperty("server.account-ssl.accountRequiresTls", "true");
+        props.setProperty("server.account-ssl-notls.tls", "false");
+        props.setProperty("server.account-ssl-notls.trusted", "false");
+        props.setProperty("server.account-ssl-notls.accountRequiresTls", "true");
         props.setProperty("server.mtls.requiresClientCertificate", "true");
         props.setProperty("server.mtls-any.requiresClientCertificate", "true");
         return ProbeConfig.from(props);
@@ -108,7 +114,7 @@ class SslModePrecedenceTest {
     void theMatrixIsComplete() {
         List<ProbeExpectation> expectations = ProbeMatrix.forPrecedence(config());
 
-        assertEquals(5 * SslMode.values().length * LegacySslProperties.DOCUMENTED_COMBINATIONS.size(),
+        assertEquals(7 * SslMode.values().length * LegacySslProperties.DOCUMENTED_COMBINATIONS.size(),
                 expectations.size());
         assertTrue(expectations.stream()
                 .allMatch(e -> e.testCase().legacy() != null

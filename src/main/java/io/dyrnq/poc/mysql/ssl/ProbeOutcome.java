@@ -33,6 +33,14 @@ public enum ProbeOutcome {
      */
     FAILED_CLIENT_CERTIFICATE,
 
+    /**
+     * The account refused the connection because it was not encrypted ({@code REQUIRE SSL}).
+     *
+     * <p>The server reports this as an ordinary "access denied", the same message a wrong
+     * password produces, because the account is checked after the password has been verified.
+     */
+    FAILED_ACCOUNT_REQUIRES_TLS,
+
     /** The attempt failed for a reason unrelated to TLS. */
     FAILED_OTHER;
 

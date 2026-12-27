@@ -182,7 +182,7 @@ public final class ProbeMatrix {
     private static ProbeExpectation expectationFor(ServerProfile profile,
                                                     SslMode mode,
                                                     ProbeCase testCase) {
-        return switch (mode) {
+        ProbeExpectation clientSide = switch (mode) {
             // "Establish unencrypted connections" - unless the server refuses plaintext.
             case DISABLED -> profile.serverForcesTls()
                     ? ProbeExpectation.reject(testCase, ProbeOutcome.FAILED_TLS)
@@ -223,5 +223,16 @@ public final class ProbeMatrix {
                 yield ProbeExpectation.connect(testCase, true);
             }
         };
+
+        // The account may demand an encrypted connection of its own, whatever the server as a
+        // whole allows. A connection that ends up unencrypted is refused by the account, so the
+        // rule sits above the client side: the client decides, and then the account has the last
+        // word about the result.
+        if (Boolean.TRUE.equals(clientSide.expectConnected())
+                && !Boolean.TRUE.equals(clientSide.expectEncrypted())
+                && profile.accountRequiresTls()) {
+            return ProbeExpectation.reject(testCase, ProbeOutcome.FAILED_ACCOUNT_REQUIRES_TLS);
+        }
+        return clientSide;
     }
 }

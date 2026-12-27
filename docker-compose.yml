@@ -14,6 +14,13 @@
 #   mtls          TLS on, and the accounts require a client certificate
 #                (REQUIRE SUBJECT for one of them, plain REQUIRE X509 for the other)
 #
+# The tls-ca and notls servers carry one more account besides the ordinary 'poc' one, created
+# with REQUIRE SSL. The demand for an encrypted connection comes from the account rather than
+# from the server, which is a different rule and produces a different refusal:
+#
+#   account-ssl       the tls-ca server, with the 'pocssl' account
+#   account-ssl-notls the notls server, with the same account
+#
 # Ports are fixed so that poc.properties can point at them unchanged.
 
 name: poc-mysql
@@ -40,6 +47,8 @@ services:
     ports:
       - "13307:3306"
     environment: *mysql-environment
+    volumes:
+      - ./docker/accounts/init.sql:/init/init.sql:ro
     command:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
@@ -47,6 +56,7 @@ services:
       - --ssl-cert=/certs/server-cert.pem
       - --ssl-key=/certs/server-key.pem
       - --tls-version=TLSv1.2,TLSv1.3
+      - --init-file=/init/init.sql
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-prootpass", "--silent"]
       <<: *mysql-healthcheck
@@ -79,10 +89,13 @@ services:
     ports:
       - "13309:3306"
     environment: *mysql-environment
+    volumes:
+      - ./docker/accounts/init.sql:/init/init.sql:ro
     command:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
       - --skip-ssl
+      - --init-file=/init/init.sql
     healthcheck:
       # The server has no TLS, so the client has to fetch the server's RSA public key to
       # complete caching_sha2_password authentication over a plaintext channel.

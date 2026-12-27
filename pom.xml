@@ -21,7 +21,7 @@
           docker-compose fixtures. The newer line keeps the same sslMode semantics and also
           keeps the deprecated useSSL/requireSSL/verifyServerCertificate properties; override
           with -Dmysql.connector.version=26.10.0 to run the same matrix against the newer
-          driver. All 81 cases behave identically on either.
+          driver. All 281 cases behave identically on either.
         -->
         <mysql.connector.version>8.4.0</mysql.connector.version>
         <slf4j.version>2.0.20</slf4j.version>
